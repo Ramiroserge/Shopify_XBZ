@@ -1,0 +1,123 @@
+# ETL Configuration File
+app:
+  name: "XBZ-Shopify ETL"
+  version: "1.0.0"
+  description: "ETL automation between XBZ and Shopify"
+
+# Database Configuration
+database:
+  default:
+    driver: "postgresql"
+    host: "${DATABASE_HOST}"
+    port: "${DATABASE_PORT}"
+    name: "${DATABASE_NAME}"
+    user: "${DATABASE_USER}"
+    password: "${DATABASE_PASSWORD}"
+    pool_size: 10
+    max_overflow: 20
+    pool_timeout: 30
+    pool_recycle: 3600
+
+# Redis Configuration - REMOVED (not needed for batch ETL)
+
+# XBZ API Configuration
+xbz:
+  api:
+    base_url: "${XBZ_API_URL}"
+    api_key: "${XBZ_API_KEY}"
+    api_secret: "${XBZ_API_SECRET}"
+    timeout: "${XBZ_TIMEOUT}"
+    retry_attempts: 3
+    retry_delay: 1
+  endpoints:
+    products: "/api/v1/products"
+    orders: "/api/v1/orders"
+    customers: "/api/v1/customers"
+    inventory: "/api/v1/inventory"
+
+# Shopify Configuration
+shopify:
+  api:
+    shop_domain: "${SHOPIFY_SHOP_DOMAIN}"
+    api_key: "${SHOPIFY_API_KEY}"
+    api_secret: "${SHOPIFY_API_SECRET}"
+    access_token: "${SHOPIFY_ACCESS_TOKEN}"
+    webhook_secret: "${SHOPIFY_WEBHOOK_SECRET}"
+    api_version: "2023-10"
+    timeout: 30
+    retry_attempts: 3
+  endpoints:
+    products: "/admin/api/2023-10/products.json"
+    orders: "/admin/api/2023-10/orders.json"
+    customers: "/admin/api/2023-10/customers.json"
+    inventory: "/admin/api/2023-10/inventory_levels.json"
+
+# ETL Configuration
+etl:
+  batch_size: "${ETL_BATCH_SIZE}"
+  max_retries: "${ETL_MAX_RETRIES}"
+  retry_delay: "${ETL_RETRY_DELAY}"
+  schedule_interval: "${ETL_SCHEDULE_INTERVAL}"
+  
+  # Data transformation rules
+  transformations:
+    product_mapping:
+      xbz_id: "id"
+      shopify_id: "shopify_id"
+      name: "title"
+      description: "body_html"
+      price: "variants[0].price"
+      sku: "variants[0].sku"
+      inventory: "variants[0].inventory_quantity"
+    
+    order_mapping:
+      xbz_id: "id"
+      shopify_id: "shopify_id"
+      customer_email: "email"
+      total_price: "total_price"
+      currency: "currency"
+      status: "financial_status"
+
+# Logging Configuration
+logging:
+  level: "${LOG_LEVEL}"
+  format: "%(asctime)s - %(name)s - %(levelname)s - %(message)s"
+  file_path: "${LOG_FILE_PATH}"
+  max_size: "${LOG_MAX_SIZE}"
+  backup_count: "${LOG_BACKUP_COUNT}"
+  
+  # Loggers
+  loggers:
+    etl: "INFO"
+    xbz: "INFO"
+    shopify: "INFO"
+    database: "WARNING"
+
+# Monitoring Configuration
+monitoring:
+  sentry_dsn: "${SENTRY_DSN}"
+  grafana_url: "${GRAFANA_URL}"
+  health_check_interval: 60
+  metrics_enabled: true
+
+# File Storage Configuration
+storage:
+  data_path: "${DATA_STORAGE_PATH}"
+  archive_after_days: "${ARCHIVE_AFTER_DAYS}"
+  supported_formats: ["json", "csv", "xlsx"]
+  compression: true
+
+# Google Drive Configuration
+google_drive:
+  credentials_file: "config/google_drive_credentials.json"
+  folder_id: "1auL1zKpEc3eRwV930XFsy3jDoQJzhDY7"
+  service_account_email: "etl-xbz-drive@xbz-etl.iam.gserviceaccount.com"
+  scopes: ["https://www.googleapis.com/auth/drive.file", "https://www.googleapis.com/auth/drive"]
+
+# Security Configuration
+security:
+  secret_key: "${SECRET_KEY}"
+  jwt_secret: "${JWT_SECRET}"
+  encryption_algorithm: "HS256"
+  token_expiry: 3600
+

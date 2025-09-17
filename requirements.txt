@@ -1,0 +1,27 @@
+# Core ETL and Data Processing
+pandas==2.1.4
+numpy==1.24.3
+
+# API and HTTP clients
+requests==2.31.0
+
+# Configuration management
+python-dotenv==1.0.0
+PyYAML==6.0.1
+
+# Google Drive API
+google-auth==2.23.4
+google-auth-oauthlib==1.1.0
+google-auth-httplib2==0.1.1
+google-api-python-client==2.108.0
+
+# AI and OpenAI - REMOVED (using default values for now)
+
+# Testing
+#pytest==7.4.3
+#pytest-asyncio==0.21.1
+#pytest-cov==4.1.0
+#pytest-mock==3.12.0
+#factory-boy==3.3.0
+
+

@@ -1,0 +1,54 @@
+services:
+  etl-app:
+    build: .
+    container_name: xbz-shopify-etl
+    volumes:
+      - ./data:/app/data
+      - ./logs:/app/logs
+      - ./config:/app/config
+    environment:
+      - ENV=production
+    env_file:
+      - .env
+    restart: "no"
+    depends_on:
+      - postgres
+    networks:
+      - etl-network
+
+  postgres:
+    image: postgres:15-alpine
+    container_name: etl-postgres
+    environment:
+      POSTGRES_DB: etl_db
+      POSTGRES_USER: etl_user
+      POSTGRES_PASSWORD: etl_password
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./scripts/init-db.sql:/docker-entrypoint-initdb.d/init-db.sql
+    ports:
+      - "5432:5432"
+    networks:
+      - etl-network
+
+  # Optional: Add monitoring with Grafana
+  grafana:
+    image: grafana/grafana:latest
+    container_name: etl-grafana
+    ports:
+      - "3000:3000"
+    environment:
+      - GF_SECURITY_ADMIN_PASSWORD=admin
+    volumes:
+      - grafana_data:/var/lib/grafana
+    networks:
+      - etl-network
+
+volumes:
+  postgres_data:
+  grafana_data:
+
+networks:
+  etl-network:
+    driver: bridge
+
