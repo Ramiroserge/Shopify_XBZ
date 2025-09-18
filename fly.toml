@@ -13,7 +13,7 @@ primary_region = "gru"
   auto_rollback = true
 
 [deploy]
-  # release_command = "python main.py --shopify --limit 5"
+  release_command = "python main.py --shopify --limit 5"
 
 [processes]
   web = "python main.py --shopify --limit 5"
