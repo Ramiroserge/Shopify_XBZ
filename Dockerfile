@@ -27,7 +27,13 @@ RUN pip install --no-cache-dir -r requirements.txt
 COPY . .
 
 # Create necessary directories
-RUN mkdir -p logs data/input data/output data/archive
+RUN mkdir -p data/input data/output data/archive
+
+# Create persistent volume directories and symlinks
+# This allows config and logs to persist across deployments
+RUN mkdir -p /app/persistent/config /app/persistent/logs \
+    && ln -sf /app/persistent/config /app/config \
+    && ln -sf /app/persistent/logs /app/logs
 
 # Set permissions
 RUN chmod +x scripts/*.sh 2>/dev/null || true

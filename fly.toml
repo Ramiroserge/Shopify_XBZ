@@ -1,0 +1,27 @@
+# fly.toml generated for xbz-shopify-etl
+app = "xbz-shopify-etl"
+
+primary_region = "gru"
+
+[build]
+  dockerfile = "Dockerfile"
+
+[env]
+  ENV = "production"
+
+[experimental]
+  auto_rollback = true
+
+[deploy]
+  # release_command = "python main.py --shopify --limit 5"
+
+[processes]
+  web = "python main.py --shopify --limit 5"
+
+[metrics]
+  port = 8080
+  path = "/metrics"
+
+[[mounts]]
+  source = "persistent_volume"
+  destination = "/app/persistent"
