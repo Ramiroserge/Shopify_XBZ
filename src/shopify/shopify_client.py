@@ -13,6 +13,13 @@ from typing import Dict, List, Optional, Any
 from datetime import datetime
 import logging
 from dotenv import load_dotenv
+from utils.resilience import (
+    resilient_operation,
+    robust_requests_session,
+    safe_json_response,
+    APIError,
+    RateLimitError
+)
 
 # Set up logging
 logging.basicConfig(level=logging.INFO)
@@ -52,6 +59,15 @@ class ShopifyGraphQLClient:
         self.rate_limit_remaining = 40  # Default Shopify limit
         self.rate_limit_reset_time = None
         
+        # Create robust session for Shopify API calls
+        self.session = robust_requests_session(
+            timeout=(15, 120),  # 15s connect, 120s read timeout for GraphQL
+            max_retries=3,
+            backoff_factor=1.5,
+            pool_connections=5,
+            pool_maxsize=10
+        )
+        
         logger.info(f"Shopify client initialized for shop: {self.shop_domain}")
         logger.info(f"API Version: {self.api_version}")
     
@@ -76,6 +92,12 @@ class ShopifyGraphQLClient:
                 logger.warning(f"Rate limit low ({self.rate_limit_remaining} remaining). Waiting {wait_time}s...")
                 time.sleep(wait_time)
     
+    @resilient_operation(
+        operation_name="Shopify GraphQL request",
+        max_attempts=4,
+        min_wait=1.0,
+        max_wait=20.0
+    )
     def _make_request(self, query: str, variables: Dict = None) -> Dict[str, Any]:
         """
         Make a GraphQL request to Shopify.
@@ -98,32 +120,77 @@ class ShopifyGraphQLClient:
             }
             
             # Debug logging
-            logger.info(f"GraphQL Request - Query: {query}")
-            logger.info(f"GraphQL Request - Variables: {json.dumps(variables or {}, indent=2)}")
+            logger.debug(f"GraphQL Request - Query: {query[:200]}...")
+            logger.debug(f"GraphQL Request - Variables: {json.dumps(variables or {}, indent=2)}")
             
-            # Make request
-            response = requests.post(
+            # Check rate limit before making request
+            if self.rate_limit_remaining < 5:
+                logger.warning(f"Shopify rate limit low ({self.rate_limit_remaining}), waiting 2s...")
+                time.sleep(2)
+            
+            # Make request with robust session
+            response = self.session.post(
                 self.api_url,
                 headers=self.headers,
-                json=payload,
-                timeout=30
+                json=payload
             )
             
-            # Handle rate limiting
+            # Handle rate limiting first
             self._handle_rate_limiting(response)
             
-            # Check for HTTP errors
-            response.raise_for_status()
+            # Check for specific Shopify error responses
+            if response.status_code == 401:
+                logger.error("Shopify API authentication failed - check access token")
+                raise Exception("Shopify API authentication failed")
+            elif response.status_code == 403:
+                logger.error("Shopify API access forbidden - check API permissions")
+                raise Exception("Shopify API access forbidden")
+            elif response.status_code == 429:
+                # Rate limiting - extract retry-after from headers
+                retry_after = response.headers.get('Retry-After', '60')
+                logger.warning(f"Shopify API rate limited. Retry after: {retry_after}s")
+                raise RateLimitError("Shopify API rate limited", int(retry_after))
+            elif response.status_code >= 500:
+                # Server errors are retriable
+                logger.warning(f"Shopify API server error: {response.status_code}")
+                raise APIError(f"Shopify API server error: {response.status_code}")
             
-            # Parse response
-            data = response.json()
+            # Check for HTTP errors (will raise for 4xx/5xx status codes)
+            try:
+                response.raise_for_status()
+            except requests.exceptions.HTTPError as e:
+                if response.status_code in [500, 502, 503, 504]:
+                    raise APIError(f"Shopify API server error: {e}")
+                else:
+                    raise Exception(f"Shopify API HTTP error: {e}")
+            
+            # Parse response safely
+            try:
+                data = response.json()
+            except ValueError as e:
+                logger.error(f"Failed to parse Shopify JSON response: {e}")
+                logger.error(f"Response content: {response.text[:500]}...")
+                raise APIError(f"Invalid JSON response from Shopify: {e}")
             
             # Check for GraphQL errors
-            if 'errors' in data:
+            if 'errors' in data and data['errors']:
                 error_messages = [error.get('message', 'Unknown error') for error in data['errors']]
                 logger.error(f"GraphQL errors: {data['errors']}")
-                logger.error(f"Full response: {data}")
-                raise Exception(f"GraphQL errors: {'; '.join(error_messages)}")
+                
+                # Check if any errors indicate retriable issues
+                retriable_errors = ['timeout', 'throttled', 'internal', 'server error']
+                is_retriable = any(
+                    any(keyword in error.get('message', '').lower() for keyword in retriable_errors)
+                    for error in data['errors']
+                )
+                
+                if is_retriable:
+                    raise APIError(f"Retriable GraphQL errors: {'; '.join(error_messages)}")
+                else:
+                    raise Exception(f"Non-retriable GraphQL errors: {'; '.join(error_messages)}")
+            
+            # Log successful request
+            logger.debug(f"Shopify GraphQL request successful")
             
             # Return both data and extensions for comprehensive response handling
             return {
@@ -132,14 +199,24 @@ class ShopifyGraphQLClient:
                 'errors': data.get('errors', [])
             }
             
+        except (requests.exceptions.ConnectionError, requests.exceptions.Timeout) as e:
+            logger.warning(f"Shopify API connection error: {e}")
+            raise APIError(f"Shopify API connection error: {e}")
+            
         except requests.exceptions.RequestException as e:
-            logger.error(f"Request failed: {e}")
-            raise Exception(f"Shopify API request failed: {e}")
+            logger.error(f"Shopify API request failed: {e}")
+            raise APIError(f"Shopify API request failed: {e}")
+            
         except json.JSONDecodeError as e:
             logger.error(f"JSON decode error: {e}")
-            raise Exception(f"Invalid JSON response from Shopify: {e}")
+            raise APIError(f"Invalid JSON response from Shopify: {e}")
+            
         except Exception as e:
-            logger.error(f"Unexpected error: {e}")
+            # Re-raise APIError and known exceptions
+            if isinstance(e, (APIError, RateLimitError)):
+                raise
+            
+            logger.error(f"Unexpected error in Shopify API call: {e}")
             raise
     
     def test_connection(self) -> bool:

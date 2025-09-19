@@ -8,19 +8,40 @@ primary_region = "gru"
 
 [env]
   ENV = "production"
+  PYTHONUNBUFFERED = "1"
+  LOG_LEVEL = "INFO"
 
 [experimental]
   auto_rollback = true
 
 [deploy]
   release_command = "python main.py --shopify --limit 5"
+  strategy = "rolling"
 
 [processes]
   web = "python main.py --shopify --limit 5"
 
-[metrics]
-  port = 8080
-  path = "/metrics"
+# Health check configuration for HTTP service
+[http_service]
+  internal_port = 8000
+  force_https = true
+  auto_stop_machines = false
+  auto_start_machines = true
+  min_machines_running = 1
+  processes = ["web"]
+  
+  [[http_service.checks]]
+    grace_period = "60s"
+    interval = "30s"
+    method = "GET"
+    path = "/health"
+    timeout = "10s"
+    processes = ["web"]
+
+
+# Machine configuration for auto-restart
+[vm]
+  auto_destroy = false
 
 [[mounts]]
   source = "persistent_volume"

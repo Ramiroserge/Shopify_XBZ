@@ -943,7 +943,7 @@ class ProductTransformer:
         
         return options
     
-    def _build_metafields(self, row: pd.Series, universal_product_id: str, markup_info: Dict, final_price: float, original_price: float) -> List[Dict]:
+    def _build_metafields(self, row: pd.Series, universal_product_id: str, markup_info: Dict, final_price: float, original_price: float, customization_value: float = 0.0) -> List[Dict]:
         """
         Build metafields for the product.
         
@@ -1030,6 +1030,12 @@ class ProductTransformer:
                 'key': 'final_price',
                 'value': str(final_price),
                 'type': 'number_decimal'
+            },
+            {
+                'namespace': 'pricing',
+                'key': 'customization_value',
+                'value': str(customization_value),
+                'type': 'number_decimal'
             }
         ])
         
@@ -1096,10 +1102,19 @@ class ProductTransformer:
             markup_value = markup_info['markup_value']
             matched_collection = markup_info['matched_collection']
             
-            # Calculate final price with markup only
-            final_price = self.markup_calculator.calculate_final_price(price, markup_value, product_type, 1)
+            # Get customization value for logging and metafields
+            customization_value = self.markup_calculator.get_customization_value(collection_handles)
             
-            logger.info(f"Collection-based markup for '{name}': collection='{assigned_collection}' → markup={markup_value} → final_price={final_price}")
+            # Calculate final price with markup and customization value
+            final_price = self.markup_calculator.calculate_final_price(
+                base_price=price, 
+                markup=markup_value, 
+                product_type=product_type, 
+                quantity=1,
+                collection_handles=collection_handles
+            )
+            
+            logger.info(f"Price calculation for '{name}': collection='{assigned_collection}' → markup={markup_value} → customization={customization_value} → final_price={final_price} (base: {price})")
             
             # Create universal product ID for cross-platform comparison and unique code for idempotency
             universal_product_id = f"XBZ_{code}" if code else f"XBZ_{row.get('IdProduto', 'unknown')}"
@@ -1146,6 +1161,7 @@ class ProductTransformer:
                     'markup_info': markup_info,
                     'original_price': price,
                     'final_price': final_price,
+                    'customization_value': customization_value,
                     'product_type': product_type,
                     'tags': tags,
                     'collection_handles': collection_handles,

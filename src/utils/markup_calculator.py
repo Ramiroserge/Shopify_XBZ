@@ -173,27 +173,97 @@ class MarkupCalculator:
         logger.debug(f"No match found for type='{product_type}', name='{name}' -> using default markup {self.default_markup}")
         return self.default_markup, "Default"
     
-    def calculate_final_price(self, base_price: float, markup: float, 
-                            product_type: str = None, quantity: int = 1) -> float:
+    def get_customization_value(self, collection_handles: list) -> float:
         """
-        Calculate final price using markup formula only.
+        Get customization value based on product collections.
         
-        Formula: base_price * markup
+        Args:
+            collection_handles: List of collection handles assigned to the product
+            
+        Returns:
+            Customization value to add to the final price
+        """
+        # Customization values for each collection
+        customization_map = {
+            'bloco-de-notas': 1.00,
+            'bolsa': 1.00,
+            'bolsa-termica': 1.39,
+            'cabo-usb': 1.39,
+            'caderneta': 1.00,
+            'caixinha-de-som': 1.39,
+            'caneta': 1.39,
+            'caneca': 1.39,
+            'chaveiro': 1.39,
+            'copo': 1.39,
+            'fone': 1.39,
+            'garrafa': 1.39,
+            'kit-churrasco': 1.00,
+            'mochila': 1.00,
+            'mousepad': 1.69,
+            'porta-cracha': 1.39,
+            'power-bank': 1.39,
+            'sacochila': 1.69,
+            'sacola': 1.69,
+            'squeeze': 1.39,
+            'suporte-celular': 1.39,
+            'necessaire': 1.00,
+            'kit': 1.00,
+            'guarda-chuva': 1.69,
+        }
+        
+        # Default customization value if collection not found
+        default_customization = 1.39
+        
+        if not collection_handles:
+            logger.debug(f"No collections provided -> using default customization {default_customization}")
+            return default_customization
+        
+        # Check each collection handle and return the first match
+        for handle in collection_handles:
+            if not handle:
+                continue
+                
+            # Clean the handle (remove special characters, convert to lowercase)
+            cleaned_handle = handle.strip().lower()
+            
+            if cleaned_handle in customization_map:
+                customization_value = customization_map[cleaned_handle]
+                logger.debug(f"Customization value found: {cleaned_handle} -> {customization_value}")
+                return customization_value
+        
+        # If no collections match, use default
+        logger.debug(f"No matching collections in {collection_handles} -> using default customization {default_customization}")
+        return default_customization
+
+    def calculate_final_price(self, base_price: float, markup: float, 
+                            product_type: str = None, quantity: int = 1, 
+                            collection_handles: list = None) -> float:
+        """
+        Calculate final price using markup formula plus customization value.
+        
+        Formula: (base_price * markup) + customization_value
         
         Args:
             base_price: Original price
             markup: Markup multiplier
             product_type: Not used (kept for compatibility)
             quantity: Not used (kept for compatibility)
+            collection_handles: List of collection handles for customization value
             
         Returns:
-            Final price with markup applied
+            Final price with markup and customization applied
         """
         if base_price is None or base_price <= 0:
             return 0.0
         
-        # Calculate price with markup only
-        final_price = base_price * markup
+        # Calculate price with markup
+        price_with_markup = base_price * markup
+        
+        # Add customization value based on collections
+        customization_value = self.get_customization_value(collection_handles or [])
+        final_price = price_with_markup + customization_value
+        
+        logger.debug(f"Price calculation: {base_price} * {markup} + {customization_value} = {final_price}")
         
         return round(final_price, 2)
     

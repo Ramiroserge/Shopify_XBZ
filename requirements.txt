@@ -4,6 +4,8 @@ numpy==1.24.3
 
 # API and HTTP clients
 requests==2.31.0
+tenacity==8.2.3  # Retry library for resilient API calls
+urllib3==2.1.0   # For connection pooling and timeout control
 
 # Configuration management
 python-dotenv==1.0.0
