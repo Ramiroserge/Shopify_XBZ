@@ -53,8 +53,8 @@ class ProductExtractor:
         
         # Format date as YYYY-MM-DD and time as HH:MM:SS
         date_str = now.strftime("%Y-%m-%d")
-        # Use hyphens in time to be Windows/NTFS-safe
-        time_str = now.strftime("%H-%M-%S")
+        # Use colons in time as requested (HH:MM:SS)
+        time_str = now.strftime("%H:%M:%S")
         
         return f"{base_name}-{date_str}_{time_str}.{extension}"
         
