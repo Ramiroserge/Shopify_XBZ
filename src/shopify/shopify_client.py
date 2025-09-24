@@ -283,6 +283,8 @@ class ShopifyGraphQLClient:
                         tags
                         createdAt
                         updatedAt
+                        mf_unique_code: metafield(namespace: "product", key: "unique_code") { value }
+                        mf_vendor: metafield(namespace: "product", key: "vendor") { value }
                         variants(first: 1) {
                             edges {
                                 node {
@@ -353,8 +355,8 @@ class ShopifyGraphQLClient:
                     
                     logger.info(f"Fetched {len(all_products)} products so far...")
                     
-                    # Small delay to respect rate limits
-                    time.sleep(0.1)
+                    # Small delay to respect rate limits (slightly reduced)
+                    time.sleep(0.05)
                 else:
                     logger.error("No products data in response")
                     break
@@ -437,8 +439,8 @@ class ShopifyGraphQLClient:
                     
                     logger.info(f"Fetched {len(all_collections)} collections so far...")
                     
-                    # Small delay to respect rate limits
-                    time.sleep(0.1)
+                    # Small delay to respect rate limits (slightly reduced)
+                    time.sleep(0.05)
                 else:
                     logger.error("No collections data in response")
                     break
@@ -552,6 +554,30 @@ class ShopifyGraphQLClient:
             return data.get('product')
         except Exception as e:
             logger.error(f"Error fetching product by ID '{product_id}': {e}")
+            return None
+    
+    def get_product_meta_by_id(self, product_id: str) -> Optional[Dict[str, Any]]:
+        """
+        Fetch minimal product info by ID, including key metafields and first variant SKU.
+        """
+        query = """
+        query getProductById($id: ID!) {
+            product(id: $id) {
+                id
+                title
+                mf_unique_code: metafield(namespace: "product", key: "unique_code") { value }
+                mf_vendor: metafield(namespace: "product", key: "vendor") { value }
+                variants(first: 1) {
+                    edges { node { id sku } }
+                }
+            }
+        }
+        """
+        try:
+            data = self._make_request(query, {'id': product_id})
+            return data.get('product')
+        except Exception as e:
+            logger.error(f"Error fetching product meta by ID '{product_id}': {e}")
             return None
     
     def get_collection_by_handle(self, handle: str) -> Optional[Dict[str, Any]]:

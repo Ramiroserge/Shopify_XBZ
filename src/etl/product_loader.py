@@ -45,6 +45,7 @@ class ShopifyProductLoader:
         self.products_to_update = []
         self.collection_assignments = {}
         self.created_product_ids = {}  # Map unique_code -> shopify_product_id
+        self.existing_products_by_sku = {}
         
         # Cache for location ID
         self._location_id = None
@@ -70,23 +71,33 @@ class ShopifyProductLoader:
             collections = self.shopify_client.get_all_collections()
             logger.info(f"Fetched {len(collections)} existing collections")
             
-            # Log all collection names and handles for debugging
-            logger.info("=== AVAILABLE COLLECTIONS ===")
-            for collection in collections:
-                logger.info(f"  - '{collection.get('title', 'Unknown')}' (handle: '{collection.get('handle', 'unknown')}')")
-            logger.info("=== END COLLECTIONS LIST ===")
+            # Log all collection names and handles (debug only to reduce noise)
+            if logger.isEnabledFor(logging.DEBUG):
+                logger.debug("=== AVAILABLE COLLECTIONS ===")
+                for collection in collections:
+                    logger.debug(f"  - '{collection.get('title', 'Unknown')}' (handle: '{collection.get('handle', 'unknown')}')")
+                logger.debug("=== END COLLECTIONS LIST ===")
             
             # Convert to dictionaries for easy lookup
             products_dict = {}
             collections_dict = {}
             
-            # Index products by unique_code (from metafields)
+            # Index products by unique_code (from dedicated metafield fields or edges)
             for product in products:
-                unique_code = self._extract_unique_code_from_product(product)
+                # Prefer direct metafield fields added to the query
+                direct_mf = (product.get('mf_unique_code') or {}).get('value') if isinstance(product.get('mf_unique_code'), dict) else None
+                unique_code = self._normalize_unique_code(direct_mf) or self._extract_unique_code_from_product(product)
                 if unique_code:
                     products_dict[unique_code] = product
                 else:
                     logger.debug(f"Product {product.get('title', 'Unknown')} has no unique_code")
+
+            # Index products by primary variant SKU as a safety fallback
+            sku_map = {}
+            for product in products:
+                sku = self._extract_sku_from_product(product)
+                if sku:
+                    sku_map[sku] = product
             
             # Index collections by handle
             for collection in collections:
@@ -97,6 +108,7 @@ class ShopifyProductLoader:
             
             self.existing_products = products_dict
             self.existing_collections = collections_dict
+            self.existing_products_by_sku = sku_map
             
             logger.info(f"Indexed {len(products_dict)} products with unique codes")
             logger.info(f"Indexed {len(collections_dict)} collections")
@@ -221,6 +233,30 @@ class ShopifyProductLoader:
             return None
         except Exception as e:
             logger.debug(f"Error extracting unique code: {e}")
+            return None
+
+    def _extract_sku_from_product(self, product: Dict[str, Any]) -> Optional[str]:
+        try:
+            edges = product.get('variants', {}).get('edges', [])
+            if not edges:
+                return None
+            node = edges[0].get('node', {})
+            sku = node.get('sku')
+            return str(sku).strip().upper() if sku else None
+        except Exception:
+            return None
+
+    def _extract_sku_from_transformed(self, product: Dict[str, Any]) -> Optional[str]:
+        """
+        Extract SKU from our transformed product structure (not Shopify GraphQL shape).
+        """
+        try:
+            variants = product.get('variants') or []
+            if not variants:
+                return None
+            sku = variants[0].get('sku')
+            return str(sku).strip().upper() if sku else None
+        except Exception:
             return None
     
     
@@ -381,8 +417,9 @@ class ShopifyProductLoader:
         # Validate and clean input data
         input_data = self._validate_product_input(input_data)
         
-        # Debug logging
-        logger.info(f"Product creation input data (Step 1): {json.dumps(input_data, indent=2)}")
+        # Debug logging (verbose payload)
+        if logger.isEnabledFor(logging.DEBUG):
+            logger.debug(f"Product creation input data (Step 1): {json.dumps(input_data, indent=2)}")
         
         return mutation, input_data
     
@@ -1081,10 +1118,11 @@ class ShopifyProductLoader:
                 logger.warning(f"Product {product.get('title')} has no unique_code, skipping")
                 continue
             
-            # Check if product exists in Shopify based on unique_code
-            if unique_code in self.existing_products:
+            # Check if product exists in Shopify based on unique_code or SKU fallback
+            transformed_sku = self._extract_sku_from_transformed(product)
+            if unique_code in self.existing_products or (transformed_sku in self.existing_products_by_sku):
                 # Product exists, compare and update if needed
-                shopify_product = self.existing_products[unique_code]
+                shopify_product = self.existing_products.get(unique_code) or self.existing_products_by_sku.get(transformed_sku)
                 needs_update = self.compare_products(product, shopify_product)
                 
                 if needs_update:
@@ -1236,7 +1274,7 @@ class ShopifyProductLoader:
                             except Exception as e:
                                 logger.warning(f"Error updating variant for product {product.get('title')}: {e}")
 
-                        # Step 2c: Attach image if available
+                        # Step 2c: Attach image if available (attach before metafields)
                         # Try multiple possible locations for the image URL
                         image_url = None
                         
@@ -1266,10 +1304,12 @@ class ShopifyProductLoader:
                             try:
                                 logger.info(f"Step 2c - Attempting to upload image: {image_url}")
                                 mutation, variables = self.attach_product_image_mutation(product_id, image_url)
-                                logger.info(f"Step 2c - Image mutation variables: {json.dumps(variables, indent=2)}")
+                                if logger.isEnabledFor(logging.DEBUG):
+                                    logger.debug(f"Step 2c - Image mutation variables: {json.dumps(variables, indent=2)}")
                                 
                                 response = self.shopify_client._make_request(mutation, variables)
-                                logger.info(f"Step 2c - Image upload response: {json.dumps(response, indent=2)}")
+                                if logger.isEnabledFor(logging.DEBUG):
+                                    logger.debug(f"Step 2c - Image upload response: {json.dumps(response, indent=2)}")
                                 
                                 # Check for errors in the response
                                 if "data" in response and "productCreateMedia" in response["data"]:
@@ -1292,63 +1332,61 @@ class ShopifyProductLoader:
                                 logger.error(f"Error uploading image for product {title}: {e}")
                                 import traceback
                                 logger.error(f"Full traceback: {traceback.format_exc()}")
+                                # Continue even if image upload fails
                         else:
                             logger.info(f"Step 2c - No image URL available for: {title}")
 
-                        # Step 2d: Create metafields for unique_code and vendor
-                        try:
-                            normalized_code = self._normalize_unique_code(unique_code)
-                            metafields_to_create = [
-                                {
-                                    "ownerId": product_id,
-                                    "namespace": "product",
-                                    "key": "unique_code", 
-                                    "value": normalized_code or (unique_code or ""),
-                                    "type": "single_line_text_field"
-                                },
-                                {
-                                    "ownerId": product_id,
-                                    "namespace": "product",
-                                    "key": "vendor",
-                                    "value": "XBZ",
-                                    "type": "single_line_text_field"
-                                }
-                            ]
-                            
-                            mutation = """
-                            mutation metafieldsSet($metafields: [MetafieldsSetInput!]!) {
-                                metafieldsSet(metafields: $metafields) {
-                                    metafields {
-                                        id
-                                        namespace
-                                        key
-                                        value
-                                    }
-                                    userErrors {
-                                        field
-                                        message
-                                    }
-                                }
+                        # Step 2d: Create metafields for unique_code and vendor (with retry)
+                        normalized_code = self._normalize_unique_code(unique_code) or (unique_code or "")
+                        metafields_to_create = [
+                            {
+                                "ownerId": product_id,
+                                "namespace": "product",
+                                "key": "unique_code", 
+                                "value": normalized_code,
+                                "type": "single_line_text_field"
+                            },
+                            {
+                                "ownerId": product_id,
+                                "namespace": "product",
+                                "key": "vendor",
+                                "value": "XBZ",
+                                "type": "single_line_text_field"
                             }
-                            """
-                            
-                            variables = {"metafields": metafields_to_create}
-                            response = self.shopify_client._make_request(mutation, variables)
-                            
-                            if "data" in response and "metafieldsSet" in response["data"]:
-                                metafields_data = response["data"]["metafieldsSet"]
-                                metafield_errors = metafields_data.get("userErrors", [])
-                                
-                                if metafield_errors:
-                                    logger.warning(f"Metafield creation errors for {title}: {metafield_errors}")
+                        ]
+
+                        mutation = """
+                        mutation metafieldsSet($metafields: [MetafieldsSetInput!]!) {
+                            metafieldsSet(metafields: $metafields) {
+                                metafields { id namespace key value }
+                                userErrors { field message }
+                            }
+                        }
+                        """
+
+                        attempts = 0
+                        while attempts < 3:
+                            try:
+                                variables = {"metafields": metafields_to_create}
+                                response = self.shopify_client._make_request(mutation, variables)
+                                if "data" in response and "metafieldsSet" in response["data"]:
+                                    metafields_data = response["data"]["metafieldsSet"]
+                                    metafield_errors = metafields_data.get("userErrors", [])
+                                    if metafield_errors:
+                                        logger.warning(f"Metafield creation errors for {title}: {metafield_errors}")
+                                        attempts += 1
+                                        continue
+                                    else:
+                                        created_metafields = metafields_data.get("metafields", [])
+                                        logger.info(f"Step 2d - Created {len(created_metafields)} metafields for: {title}")
+                                    break
                                 else:
-                                    created_metafields = metafields_data.get("metafields", [])
-                                    logger.info(f"Step 2d - Created {len(created_metafields)} metafields for: {title}")
-                            else:
-                                logger.error(f"Step 2d - Unexpected metafield response for {title}: {response}")
-                                
-                        except Exception as e:
-                            logger.error(f"Error creating metafields for product {title}: {e}")
+                                    logger.error(f"Step 2d - Unexpected metafield response for {title}: {response}")
+                                    break
+                            except Exception as e:
+                                attempts += 1
+                                if attempts >= 3:
+                                    logger.error(f"Error creating metafields for product {title}: {e}")
 
                         logger.info(f"Complete product created successfully: {title}")
 
