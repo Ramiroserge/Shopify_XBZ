@@ -185,15 +185,19 @@ def run_shopify_loading(args):
         # Determine CSV file to use
         csv_path = args.csv_file
         if not csv_path:
-            # Find the most recent CSV file
-            import glob
-            csv_files = glob.glob("data/output/products-*.csv")
-            if not csv_files:
-                raise Exception("No CSV files found in data/output/ - please run product extraction first")
-            
-            # Sort by modification time and get the most recent
-            csv_path = max(csv_files, key=lambda x: Path(x).stat().st_mtime)
-            logger.info(f"Using most recent CSV file: {csv_path}")
+            # Prefer stable pointer created during extraction in the same run
+            latest_path = Path("data/output/products-latest.csv")
+            if latest_path.exists():
+                csv_path = str(latest_path)
+                logger.info(f"Using latest CSV pointer: {csv_path}")
+            else:
+                # Fallback to most recent timestamped CSV file
+                import glob
+                csv_files = glob.glob("data/output/products-*.csv")
+                if not csv_files:
+                    raise Exception("No CSV files found in data/output/ - please run product extraction first")
+                csv_path = max(csv_files, key=lambda x: Path(x).stat().st_mtime)
+                logger.info(f"Using most recent CSV file: {csv_path}")
         
         # Verify CSV file exists and is readable
         if not Path(csv_path).exists():

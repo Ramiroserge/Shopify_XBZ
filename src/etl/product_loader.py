@@ -11,6 +11,9 @@ This module handles loading products from XBZ to Shopify, including:
 import json
 import logging
 from typing import Dict, List, Optional, Any, Tuple
+from difflib import SequenceMatcher
+import unicodedata
+import re
 from datetime import datetime
 import os
 from dotenv import load_dotenv
@@ -37,6 +40,7 @@ class ShopifyProductLoader:
         # Data storage
         self.existing_products = {}
         self.existing_collections = {}
+        self.collection_alias_map = {}
         self.products_to_create = []
         self.products_to_update = []
         self.collection_assignments = {}
@@ -87,6 +91,9 @@ class ShopifyProductLoader:
             # Index collections by handle
             for collection in collections:
                 collections_dict[collection['handle']] = collection
+
+            # Build alias index for fuzzy matching (handle/title variants)
+            self._build_collection_indexes(collections)
             
             self.existing_products = products_dict
             self.existing_collections = collections_dict
@@ -99,6 +106,100 @@ class ShopifyProductLoader:
         except Exception as e:
             logger.error(f"Error fetching existing data: {e}")
             raise
+
+    def _normalize_unique_code(self, code: Optional[str]) -> Optional[str]:
+        """
+        Normalize unique codes for consistent comparisons (strip and uppercase).
+        """
+        if code is None:
+            return None
+        try:
+            return str(code).strip().upper()
+        except Exception:
+            return None
+
+    def _normalize_text(self, text: str) -> str:
+        """
+        Normalize text by lowercasing, removing accents, and simplifying separators.
+        """
+        if not text:
+            return ""
+        # Lowercase
+        text = text.strip().lower()
+        # Remove accents
+        text = ''.join(
+            c for c in unicodedata.normalize('NFD', text)
+            if unicodedata.category(c) != 'Mn'
+        )
+        # Replace non-alphanum with hyphen
+        text = re.sub(r'[^a-z0-9]+', '-', text)
+        # Collapse hyphens
+        text = re.sub(r'-+', '-', text).strip('-')
+        return text
+
+    def _generate_aliases_for_collection(self, handle: str, title: str) -> List[str]:
+        """
+        Generate likely alias keys for a collection using handle and title variants.
+        """
+        aliases = set()
+        for raw in [handle or "", title or ""]:
+            norm = self._normalize_text(raw)
+            if not norm:
+                continue
+            aliases.add(norm)
+            # Singular form heuristic: remove trailing 's'
+            if norm.endswith('s') and len(norm) > 1:
+                aliases.add(norm[:-1])
+            # Compact form without dashes
+            aliases.add(norm.replace('-', ''))
+        return list(aliases)
+
+    def _build_collection_indexes(self, collections: List[Dict[str, Any]]) -> None:
+        """
+        Build maps to support fuzzy lookup of collections by various name variations.
+        - self.collection_alias_map: normalized alias -> canonical handle
+        """
+        alias_map: Dict[str, str] = {}
+        for c in collections:
+            handle = c.get('handle', '') or ''
+            title = c.get('title', '') or ''
+            canonical_handle = handle
+            for alias in self._generate_aliases_for_collection(handle, title):
+                # Prefer first seen; do not overwrite an existing alias mapping
+                alias_map.setdefault(alias, canonical_handle)
+        self.collection_alias_map = alias_map
+        logger.info(f"Built collection alias index with {len(self.collection_alias_map)} aliases")
+
+    def _find_best_collection_handle(self, query_handle: str) -> Optional[str]:
+        """
+        Resolve a possibly inexact collection handle to a real Shopify collection handle.
+        Tries exact match, alias map, then fuzzy similarity against known aliases.
+        """
+        if not query_handle:
+            return None
+        # 1) Exact handle
+        if query_handle in self.existing_collections:
+            return query_handle
+        # 2) Normalized alias lookup
+        norm = self._normalize_text(query_handle)
+        if norm in self.collection_alias_map:
+            return self.collection_alias_map[norm]
+        # 3) Fuzzy: find closest alias above threshold
+        best_score = 0.0
+        best_handle = None
+        for alias, canonical in self.collection_alias_map.items():
+            score = SequenceMatcher(None, norm, alias).ratio()
+            # Boost substring containment
+            if norm and alias and (norm in alias or alias in norm):
+                score = max(score, 0.85)
+            if score > best_score:
+                best_score = score
+                best_handle = canonical
+        if best_score >= 0.7:
+            logger.debug(f"Fuzzy matched collection '{query_handle}' -> '{best_handle}' (score={best_score:.2f})")
+            return best_handle
+        logger.debug(f"No suitable collection match found for '{query_handle}' (best_score={best_score:.2f})")
+        return None
     
     def _extract_unique_code_from_product(self, product: Dict[str, Any]) -> Optional[str]:
         """
@@ -116,7 +217,7 @@ class ShopifyProductLoader:
                 metafield = edge['node']
                 if (metafield.get('namespace') == 'product' and 
                     metafield.get('key') == 'unique_code'):
-                    return metafield.get('value')
+                    return self._normalize_unique_code(metafield.get('value'))
             return None
         except Exception as e:
             logger.debug(f"Error extracting unique code: {e}")
@@ -152,8 +253,8 @@ class ShopifyProductLoader:
             if xbz_description != shopify_description:
                 differences.append(f"description: content differs")
             
-            # 3. Compare VENDOR (always XBZ for our products)
-            xbz_vendor = "XBZ"
+            # 3. Compare VENDOR (Shopify display vendor should be WeMadan)
+            xbz_vendor = "WeMadan"
             shopify_vendor = shopify_product.get('vendor', '').strip()
             if xbz_vendor != shopify_vendor:
                 differences.append(f"vendor: '{shopify_vendor}' → '{xbz_vendor}'")
@@ -265,7 +366,8 @@ class ShopifyProductLoader:
             "title": product.get('title'),
             "descriptionHtml": product.get('descriptionHtml'),
             "productType": product.get('productType'),
-            "vendor": "XBZ",  # Set vendor as WeMAdan
+            # Shopify display vendor
+            "vendor": "WeMadan",
             "tags": self._prepare_tags_for_shopify(product.get('processing_metadata', {}).get('tags', '')),
             "status": product.get('status', 'DRAFT'),
             "seo": {
@@ -739,15 +841,20 @@ class ShopifyProductLoader:
             List of collection IDs that exist in Shopify
         """
         collection_ids = []
-        
-        for handle in collection_handles:
-            if handle in self.existing_collections:
-                collection_id = self.existing_collections[handle]['id']
+
+        for raw_handle in collection_handles:
+            # Try direct, alias, then fuzzy resolution
+            resolved_handle = self._find_best_collection_handle(raw_handle)
+            if resolved_handle and resolved_handle in self.existing_collections:
+                collection_id = self.existing_collections[resolved_handle]['id']
                 collection_ids.append(collection_id)
-                logger.debug(f"Found collection '{handle}': {collection_id}")
+                if resolved_handle != raw_handle:
+                    logger.info(f"Resolved collection '{raw_handle}' -> '{resolved_handle}' → {collection_id}")
+                else:
+                    logger.debug(f"Found collection '{resolved_handle}': {collection_id}")
             else:
-                logger.warning(f"Collection with handle '{handle}' not found in Shopify")
-        
+                logger.warning(f"Collection not found for handle '{raw_handle}' (resolved: '{resolved_handle}')")
+
         return collection_ids
     
     def _validate_product_input(self, input_data: Dict[str, Any]) -> Dict[str, Any]:
@@ -964,8 +1071,11 @@ class ShopifyProductLoader:
         """
         logger.info(f"Processing {len(transformed_products)} transformed products...")
         
+        # Track seen codes to prevent duplicates within the same run
+        seen_codes = set(self.existing_products.keys())
+        
         for product in transformed_products:
-            unique_code = product.get('unique_code')
+            unique_code = self._normalize_unique_code(product.get('unique_code'))
             
             if not unique_code:
                 logger.warning(f"Product {product.get('title')} has no unique_code, skipping")
@@ -986,16 +1096,27 @@ class ShopifyProductLoader:
                 else:
                     logger.info(f"Product {product.get('title')} (code: {unique_code}) is up to date, no changes needed")
             else:
+                # Prevent duplicate creations within the same batch
+                if unique_code in seen_codes:
+                    logger.warning(f"Duplicate unique_code '{unique_code}' detected in input batch - skipping subsequent occurrence")
+                    continue
                 # Product doesn't exist, add to create list
                 self.products_to_create.append(product)
                 logger.info(f"Product {product.get('title')} (code: {unique_code}) will be created")
+                seen_codes.add(unique_code)
         
         # Process collection assignments for all products
         logger.info(f"Checking collection assignments for {len(self.products_to_create)} products to create and {len(self.products_to_update)} products to update")
         for product_item in self.products_to_create + [item['product'] for item in self.products_to_update]:
             collection_handles = product_item.get('processing_metadata', {}).get('collection_handles', [])
+            # Enforce default 'diversos' if empty or unresolved
+            if not collection_handles:
+                collection_handles = ['diversos']
+            # Enforce exactly ONE collection
+            if isinstance(collection_handles, list) and len(collection_handles) > 1:
+                collection_handles = [collection_handles[0]]
             product_title = product_item.get('title', 'Unknown')
-            unique_code = product_item.get('unique_code', '')
+            unique_code = self._normalize_unique_code(product_item.get('unique_code', ''))
             
             logger.debug(f"Product '{product_title}' (code: {unique_code}): collection_handles = {collection_handles}")
             
@@ -1056,7 +1177,7 @@ class ShopifyProductLoader:
                         logger.info(f"Step 1 - Created product: {title}")
                         
                         # Store product ID for collection assignment
-                        unique_code = product.get('unique_code', '')
+                        unique_code = self._normalize_unique_code(product.get('unique_code', ''))
                         if unique_code:
                             self.created_product_ids[unique_code] = product_id
 
@@ -1075,7 +1196,8 @@ class ShopifyProductLoader:
 
                                 m_var, vars_var = self.variant_bulk_update_mutation(product_id, variant_id, sku, price, weight)
                                 resp_var = self.shopify_client._make_request(m_var, vars_var)
-                                var_errors = resp_var["data"]["productVariantsBulkUpdate"].get("userErrors", [])
+                                var_section = (resp_var or {}).get("data", {}).get("productVariantsBulkUpdate") or {}
+                                var_errors = var_section.get("userErrors", [])
                                 if var_errors:
                                     logger.warning(f"Variant bulk update errors: {var_errors}")
                                 else:
@@ -1097,7 +1219,8 @@ class ShopifyProductLoader:
                                     if mutation and variables:
                                         try:
                                             resp_adj = self.shopify_client._make_request(mutation, variables)
-                                            adj_errors = resp_adj["data"]["inventoryAdjustQuantities"].get("userErrors", [])
+                                            adj_section = (resp_adj or {}).get("data", {}).get("inventoryAdjustQuantities") or {}
+                                            adj_errors = adj_section.get("userErrors", [])
                                             if adj_errors:
                                                 logger.warning(f"Inventory adjust errors: {adj_errors}")
                                             else:
@@ -1174,12 +1297,13 @@ class ShopifyProductLoader:
 
                         # Step 2d: Create metafields for unique_code and vendor
                         try:
+                            normalized_code = self._normalize_unique_code(unique_code)
                             metafields_to_create = [
                                 {
                                     "ownerId": product_id,
                                     "namespace": "product",
                                     "key": "unique_code", 
-                                    "value": unique_code,
+                                    "value": normalized_code or (unique_code or ""),
                                     "type": "single_line_text_field"
                                 },
                                 {
@@ -1254,6 +1378,7 @@ class ShopifyProductLoader:
                     'title': product.get('title'),
                     'descriptionHtml': product.get('descriptionHtml'),
                     'productType': product.get('productType'),
+                    # Shopify display vendor
                     'vendor': 'WeMadan',
                     'tags': self._prepare_tags_for_shopify(product.get('processing_metadata', {}).get('tags', ''))
                 }
@@ -1387,7 +1512,30 @@ class ShopifyProductLoader:
                                     logger.error(f"Error assigning product to collection {collection_id}: {e}")
                                     results['errors'].append(f"Collection assignment error: {str(e)}")
                         else:
-                            logger.warning(f"No valid collections found for handles: {collection_handles}")
+                            # Fallback: force assignment to 'Diversos'
+                            fallback_ids = self._get_collection_ids_from_handles(['diversos'])
+                            if fallback_ids:
+                                try:
+                                    collection_id = fallback_ids[0]
+                                    mutation, variables = self.assign_product_to_collections_mutation(product_id, [])
+                                    variables['id'] = collection_id
+                                    variables['productIds'] = [product_id]
+                                    response = self.shopify_client._make_request(mutation, variables)
+                                    if 'data' in response and 'collectionAddProducts' in response['data']:
+                                        collection_data = response['data']['collectionAddProducts']
+                                        collection_errors = collection_data.get('userErrors', [])
+                                        if not collection_errors:
+                                            results['collection_assignments'] += 1
+                                            logger.info(f"Successfully assigned product to fallback collection: {collection_data.get('collection', {}).get('title', 'Unknown')}")
+                                        else:
+                                            logger.warning(f"Fallback collection assignment errors: {collection_errors}")
+                                    else:
+                                        logger.warning(f"Unexpected fallback collection assignment response: {response}")
+                                except Exception as e:
+                                    logger.error(f"Error assigning product to fallback collection: {e}")
+                                    results['errors'].append(f"Fallback collection assignment error: {str(e)}")
+                            else:
+                                logger.warning(f"No valid collections found for handles: {collection_handles}")
                     else:
                         logger.warning(f"Could not find product ID for unique_code: {unique_code}")
                         
@@ -1419,11 +1567,17 @@ class ShopifyProductLoader:
             logger.info("Step 1: Transforming XBZ products...")
             transformed_products, transform_summary = self.transformer.process_csv_file(csv_path)
             
-            # Apply limit if specified (for testing)
+            # Apply limit if specified (preserve original order)
             if limit and limit > 0:
                 original_count = len(transformed_products)
-                transformed_products = transformed_products[:limit]
-                logger.info(f"Limited processing to {len(transformed_products)} products (from {original_count})")
+                if limit < original_count:
+                    transformed_products = transformed_products[:limit]
+                    logger.info(f"Selected first {len(transformed_products)} products from {original_count} total products")
+                    if transformed_products:
+                        sample_products = [p.get('title', 'Unknown') for p in transformed_products[:3]]
+                        logger.info(f"Sample products: {', '.join(sample_products)}{'...' if len(transformed_products) > 3 else ''}")
+                else:
+                    logger.info(f"Limit ({limit}) is greater than available products ({original_count}), processing all products")
             
             # Step 2: Fetch existing Shopify data
             logger.info("Step 2: Fetching existing Shopify data...")

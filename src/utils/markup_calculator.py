@@ -7,6 +7,7 @@ for products based on their type, name, and description.
 """
 
 import re
+import unicodedata
 from typing import Dict, Optional, Tuple, Any
 from difflib import SequenceMatcher
 import logging
@@ -19,48 +20,61 @@ class MarkupCalculator:
     
     def __init__(self):
         """Initialize the markup calculator with collection-based markup mappings."""
-        # Collection handle to markup mapping (same values, different organization)
+        # Precise collection-to-markup mapping (only these collections have explicit markups)
+        # Keys use normalized handles similar to Shopify: lowercase, hyphenated, no accents
         self.collection_markup_map = {
-            'caneca': 1.9,              # Caneca, Copo
-            'garrafa': 2.2,             # Garrafa, Squeeze
-            'bolsas': 2.7,              # Bolsa, Mochila, Sacola, Sacochila
-            'camisetas': 2.0,           # Default for clothing
-            'tecnologia': 2.2,          # Cabo USB, Power Bank, Fone
-            'cadernos': 1.9,            # Bloco de notas, Caderneta
-            'acessorios': 1.6,          # Chaveiro, Mousepad, Porta-crachá, Suporte celular
-            'casa-decoracao': 2.0,      # General home items
-            'esportes': 2.0,            # Sports items
-            'escritorio': 1.6,          # Caneta, office supplies
-            'brindes-corporativos': 2.5, # Corporate gifts, Necessaire
-            'promocional': 2.0,         # Promotional items
-            'catalogo': 2.0,            # General/fallback
+            'bloco-de-notas': 1.9,
+            'bolsa': 2.7,
+            'bolsa-termica': 2.2,
+            'cabo-usb': 1.6,
+            'caderneta': 1.9,
+            'caixinha': 2.3,
+            'caneta': 1.6,
+            'caneca': 1.9,
+            'chaveiro': 1.6,
+            'copo': 1.9,
+            'fone': 2.2,
+            'garrafa': 2.2,
+            'kit-churrasco': 2.7,
+            'mochila': 2.7,
+            'mousepad': 1.6,
+            'porta-cracha': 1.6,
+            'power-bank': 2.2,
+            'sacochila': 1.6,
+            'sacola': 1.9,
+            'squeeze': 1.9,
+            'suporte-celular': 1.6,
+            'necessaire': 2.5,
+            'kit': 2.0,
+            # Extra alias to be tolerant if used elsewhere
+            'caixinha-de-som': 2.3,
         }
         
         # Legacy product type to collection mapping for backward compatibility
         self.type_to_collection_map = {
-            'Bloco de notas': 'cadernos',
-            'Bolsa': 'bolsas',
-            'Bolsa térmica': 'bolsas',
-            'Cabo USB': 'tecnologia',
-            'Caderneta': 'cadernos',
-            'Caixinha': 'acessorios',
-            'Caneta': 'escritorio',
+            'Bloco de notas': 'bloco-de-notas',
+            'Bolsa': 'bolsa',
+            'Bolsa térmica': 'bolsa-termica',
+            'Cabo USB': 'cabo-usb',
+            'Caderneta': 'caderneta',
+            'Caixinha': 'caixinha',
+            'Caneta': 'caneta',
             'Caneca': 'caneca',
-            'Chaveiro': 'acessorios',
-            'Copo': 'caneca',
-            'Fone': 'tecnologia',
+            'Chaveiro': 'chaveiro',
+            'Copo': 'copo',
+            'Fone': 'fone',
             'Garrafa': 'garrafa',
-            'Kit Churrasco': 'brindes-corporativos',
-            'Mochila': 'bolsas',
-            'Mousepad': 'acessorios',
-            'Porta-crachá': 'acessorios',
-            'Power Bank': 'tecnologia',
-            'Sacochila': 'bolsas',
-            'Sacola': 'bolsas',
-            'Squeeze': 'garrafa',
-            'Suporte celular': 'acessorios',
-            'Necessaire': 'brindes-corporativos',
-            'KIT': 'brindes-corporativos',
+            'Kit Churrasco': 'kit-churrasco',
+            'Mochila': 'mochila',
+            'Mousepad': 'mousepad',
+            'Porta-crachá': 'porta-cracha',
+            'Power Bank': 'power-bank',
+            'Sacochila': 'sacochila',
+            'Sacola': 'sacola',
+            'Squeeze': 'squeeze',
+            'Suporte celular': 'suporte-celular',
+            'Necessaire': 'necessaire',
+            'KIT': 'kit',
         }
         
         # Default markup for unknown collections
@@ -105,10 +119,10 @@ class MarkupCalculator:
         """
         if not collection_handle:
             logger.debug(f"No collection provided -> using default markup {self.default_markup}")
-            return self.default_markup, "catalogo"
+            return self.default_markup, "Default"
         
-        # Clean the collection handle
-        cleaned_collection = collection_handle.strip().lower()
+        # Normalize the collection handle to match our internal mapping format
+        cleaned_collection = self._normalize_handle(collection_handle)
         
         # Check if collection exists in our markup map
         if cleaned_collection in self.collection_markup_map:
@@ -118,7 +132,7 @@ class MarkupCalculator:
         
         # If collection not found, use default
         logger.debug(f"Collection '{cleaned_collection}' not in markup map -> using default markup {self.default_markup}")
-        return self.default_markup, "catalogo"
+        return self.default_markup, "Default"
     
     def calculate_markup(self, product_type: str, name: str, description: str = "") -> Tuple[float, str]:
         """
@@ -283,7 +297,7 @@ class MarkupCalculator:
             'markup_value': markup,
             'matched_type': matched_collection,  # Keep field name for compatibility
             'matched_collection': matched_collection,
-            'is_default': matched_collection == "catalogo",
+            'is_default': matched_collection == "Default",
             'original_collection': collection_handle,
             'base_quantity': 1,
             'volume_discount_percentage': 0.0,
@@ -338,6 +352,21 @@ class MarkupCalculator:
         text = re.sub(r'\s+', ' ', text)
         
         return text.strip()
+
+    def _normalize_handle(self, text: str) -> str:
+        """
+        Normalize a handle: lowercase, remove accents, convert non-alphanumerics to hyphens.
+        """
+        if not text:
+            return ""
+        text = text.strip().lower()
+        text = ''.join(
+            c for c in unicodedata.normalize('NFD', text)
+            if unicodedata.category(c) != 'Mn'
+        )
+        text = re.sub(r'[^a-z0-9]+', '-', text)
+        text = re.sub(r'-+', '-', text).strip('-')
+        return text
     
     def _fuzzy_match_type(self, product_type: str) -> Optional[str]:
         """
@@ -475,9 +504,9 @@ class MarkupCalculator:
             type_name: Name of the product type
             markup: Markup multiplier
         """
-        # Add to type->collection mapping with catalogo as default collection
-        self.type_to_collection_map[type_name] = 'catalogo'
-        logger.info(f"Added custom type '{type_name}' mapped to 'catalogo' collection")
+        # Add to type->collection mapping with a neutral default to trigger default markup
+        self.type_to_collection_map[type_name] = 'default'
+        logger.info(f"Added custom type '{type_name}' mapped to default markup")
     
     def update_markup(self, type_name: str, new_markup: float) -> bool:
         """

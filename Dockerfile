@@ -72,6 +72,6 @@ HEALTHCHECK --interval=30s --timeout=10s --start-period=60s --retries=3 \
 # Expose port (if needed for web interface)
 EXPOSE 8000
 
-# Default command - Load 5 products to Shopify for testing
-CMD ["python", "main.py", "--shopify", "--limit", "5"]
+# Default command - Load 300 random products to Shopify
+CMD ["python", "main.py", "--shopify", "--limit", "200"]
 

@@ -15,11 +15,11 @@ primary_region = "gru"
   auto_rollback = true
 
 [deploy]
-  release_command = "python main.py --shopify --limit 5"
+  release_command = "python main.py --shopify --limit 300"
   strategy = "rolling"
 
 [processes]
-  web = "python main.py --shopify --limit 5"
+  web = "python main.py --shopify --limit 300"
 
 # Health check configuration for HTTP service
 [http_service]

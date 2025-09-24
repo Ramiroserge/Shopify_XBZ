@@ -131,7 +131,7 @@ class ProductTransformer:
                 # Event terms
                 'evento', 'event', 'feira', 'trade show', 'exhibition'
             ],
-            'catalogo': ['produto', 'item', 'geral', 'general']  # Generic fallback keywords
+            'diversos': ['produto', 'item', 'geral', 'general']  # Generic fallback keywords
         }
         
         # Product type keyword mappings with scoring
@@ -447,7 +447,7 @@ class ProductTransformer:
             'escritorio': 3,
             'brindes-corporativos': 2,
             'promocional': 1,
-            'catalogo': 0  # Lowest priority (fallback)
+            'diversos': 0  # Lowest priority (fallback)
         }
         
         # Calculate scores for each collection based on keyword matches
@@ -489,10 +489,10 @@ class ProductTransformer:
             best_score = collection_scores[best_collection]
             logger.info(f"Best collection for '{name}': '{best_collection}' (score: {best_score:.1f})")
         
-        # Fallback: if no specific collection matches, use catalogo
+        # Fallback: if no specific collection matches, use 'diversos' as default
         if not best_collection:
-            best_collection = 'catalogo'
-            logger.debug(f"  → No keyword matches found, using fallback: 'catalogo'")
+            best_collection = 'diversos'
+            logger.debug(f"  → No keyword matches found, using fallback: 'diversos'")
         
         # Return exactly ONE collection (prevents duplicates)
         result = [best_collection]
@@ -1096,11 +1096,11 @@ class ProductTransformer:
             # Determine collection assignments based on keywords
             collection_handles = self.get_collection_assignments(name, description)
             
-            # Calculate markup based on the assigned collection (NEW APPROACH!)
-            assigned_collection = collection_handles[0] if collection_handles else 'catalogo'
-            markup_info = self.markup_calculator.get_markup_info_by_collection(assigned_collection)
+            # Calculate markup based on product type and fuzzy keywords (independent from collection allocation)
+            assigned_collection = collection_handles[0] if collection_handles else 'diversos'
+            markup_info = self.markup_calculator.get_markup_info(product_type, name, description)
             markup_value = markup_info['markup_value']
-            matched_collection = markup_info['matched_collection']
+            matched_type = markup_info['matched_type']
             
             # Get customization value for logging and metafields
             customization_value = self.markup_calculator.get_customization_value(collection_handles)
@@ -1114,7 +1114,7 @@ class ProductTransformer:
                 collection_handles=collection_handles
             )
             
-            logger.info(f"Price calculation for '{name}': collection='{assigned_collection}' → markup={markup_value} → customization={customization_value} → final_price={final_price} (base: {price})")
+            logger.info(f"Price calculation for '{name}': matched_type='{matched_type}' → markup={markup_value} → customization={customization_value} → final_price={final_price} (base: {price})")
             
             # Create universal product ID for cross-platform comparison and unique code for idempotency
             universal_product_id = f"XBZ_{code}" if code else f"XBZ_{row.get('IdProduto', 'unknown')}"

@@ -5,6 +5,7 @@ This module extracts products from XBZ API and saves them to CSV format.
 """
 
 import os
+import shutil
 import csv
 import pandas as pd
 from typing import List, Dict, Optional
@@ -41,7 +42,7 @@ class ProductExtractor:
             self.gdrive_uploader = GoogleDriveUploader()
     
     def generate_timestamped_filename(self, base_name: str = "products", extension: str = "csv") -> str:
-        """Generate a timestamped filename in the format: base_name-YYYY-MM-DD_HH:MM:SS.extension"""
+        """Generate a timestamped filename in the format: base_name-YYYY-MM-DD_HH-MM-SS.extension (Windows-safe)"""
         from datetime import timezone, timedelta
         
         # Create UTC-3 timezone (3 hours behind UTC)
@@ -52,7 +53,8 @@ class ProductExtractor:
         
         # Format date as YYYY-MM-DD and time as HH:MM:SS
         date_str = now.strftime("%Y-%m-%d")
-        time_str = now.strftime("%H:%M:%S")
+        # Use hyphens in time to be Windows/NTFS-safe
+        time_str = now.strftime("%H-%M-%S")
         
         return f"{base_name}-{date_str}_{time_str}.{extension}"
         
@@ -92,6 +94,14 @@ class ProductExtractor:
         # Save to CSV
         df.to_csv(output_path, index=False, encoding='utf-8')
         print(f"Products saved to {output_path}")
+
+        # Also write a stable copy for downstream processes in the same run
+        latest_path = os.path.join("data", "output", "products-latest.csv")
+        try:
+            shutil.copyfile(output_path, latest_path)
+            print(f"Latest CSV pointer updated: {latest_path}")
+        except Exception as copy_err:
+            print(f"Warning: failed to update latest CSV pointer: {copy_err}")
         
         # Print basic info about the data
         print(f"CSV file contains {len(df)} rows and {len(df.columns)} columns")
