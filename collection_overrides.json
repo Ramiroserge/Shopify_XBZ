@@ -1,0 +1,236 @@
+{
+    "data": {
+        "collections": {
+            "edges": [
+                {
+                    "node": {
+                        "id": "gid://shopify/Collection/297279586387",
+                        "title": "Diversos",
+                        "handle": "diversos"
+                    }
+                },
+                {
+                    "node": {
+                        "id": "gid://shopify/Collection/297284730963",
+                        "title": "Kits Corporativos",
+                        "handle": "kits-corporativos"
+                    }
+                },
+                {
+                    "node": {
+                        "id": "gid://shopify/Collection/297388933203",
+                        "title": "Cartonaria",
+                        "handle": "cartonaria"
+                    }
+                },
+                {
+                    "node": {
+                        "id": "gid://shopify/Collection/297548185683",
+                        "title": "Presskits",
+                        "handle": "kits-e-presskits"
+                    }
+                },
+                {
+                    "node": {
+                        "id": "gid://shopify/Collection/297549463635",
+                        "title": "Kit de boas-vindas (onboarding)",
+                        "handle": "kit-de-boas-vindas-onboarding"
+                    }
+                },
+                {
+                    "node": {
+                        "id": "gid://shopify/Collection/297549496403",
+                        "title": "Kit corporativo",
+                        "handle": "kit-corporativo"
+                    }
+                },
+                {
+                    "node": {
+                        "id": "gid://shopify/Collection/297549529171",
+                        "title": "Kit de eventos",
+                        "handle": "kit-de-eventos"
+                    }
+                },
+                {
+                    "node": {
+                        "id": "gid://shopify/Collection/297549561939",
+                        "title": "Kit temático",
+                        "handle": "kit-tematico"
+                    }
+                },
+                {
+                    "node": {
+                        "id": "gid://shopify/Collection/298209443923",
+                        "title": "Bloco de Notas",
+                        "handle": "bloco-de-notas"
+                    }
+                },
+                {
+                    "node": {
+                        "id": "gid://shopify/Collection/298209574995",
+                        "title": "Bolsa",
+                        "handle": "bolsa"
+                    }
+                },
+                {
+                    "node": {
+                        "id": "gid://shopify/Collection/298209607763",
+                        "title": "Bolsa Térmica",
+                        "handle": "bolsa-termica"
+                    }
+                },
+                {
+                    "node": {
+                        "id": "gid://shopify/Collection/298211508307",
+                        "title": "Cabo USB",
+                        "handle": "cabo-usb"
+                    }
+                },
+                {
+                    "node": {
+                        "id": "gid://shopify/Collection/298211541075",
+                        "title": "Caderneta",
+                        "handle": "caderneta"
+                    }
+                },
+                {
+                    "node": {
+                        "id": "gid://shopify/Collection/298211573843",
+                        "title": "Caixinha de som",
+                        "handle": "caixinha-de-som"
+                    }
+                },
+                {
+                    "node": {
+                        "id": "gid://shopify/Collection/298211704915",
+                        "title": "Caneta",
+                        "handle": "caneta"
+                    }
+                },
+                {
+                    "node": {
+                        "id": "gid://shopify/Collection/298211737683",
+                        "title": "Caneca",
+                        "handle": "caneca"
+                    }
+                },
+                {
+                    "node": {
+                        "id": "gid://shopify/Collection/298211770451",
+                        "title": "Chaveiro",
+                        "handle": "chaveiro"
+                    }
+                },
+                {
+                    "node": {
+                        "id": "gid://shopify/Collection/298211835987",
+                        "title": "Fone",
+                        "handle": "fone"
+                    }
+                },
+                {
+                    "node": {
+                        "id": "gid://shopify/Collection/298211999827",
+                        "title": "Garrafa",
+                        "handle": "garrafa"
+                    }
+                },
+                {
+                    "node": {
+                        "id": "gid://shopify/Collection/298212032595",
+                        "title": "Kit Churrasco",
+                        "handle": "kit-churrasco"
+                    }
+                },
+                {
+                    "node": {
+                        "id": "gid://shopify/Collection/298212065363",
+                        "title": "Mochila",
+                        "handle": "mochila"
+                    }
+                },
+                {
+                    "node": {
+                        "id": "gid://shopify/Collection/298212098131",
+                        "title": "Mousepad",
+                        "handle": "mousepad"
+                    }
+                },
+                {
+                    "node": {
+                        "id": "gid://shopify/Collection/298212130899",
+                        "title": "Porta Crachá",
+                        "handle": "porta-cracha"
+                    }
+                },
+                {
+                    "node": {
+                        "id": "gid://shopify/Collection/298212163667",
+                        "title": "Power Bank",
+                        "handle": "power-bank"
+                    }
+                },
+                {
+                    "node": {
+                        "id": "gid://shopify/Collection/298212196435",
+                        "title": "Sacochila",
+                        "handle": "sacochilas"
+                    }
+                },
+                {
+                    "node": {
+                        "id": "gid://shopify/Collection/298212229203",
+                        "title": "Sacola",
+                        "handle": "sacola"
+                    }
+                },
+                {
+                    "node": {
+                        "id": "gid://shopify/Collection/298212261971",
+                        "title": "Squeeze",
+                        "handle": "squeezes"
+                    }
+                },
+                {
+                    "node": {
+                        "id": "gid://shopify/Collection/298212294739",
+                        "title": "Suportes de Celular",
+                        "handle": "suportes-de-celular"
+                    }
+                },
+                {
+                    "node": {
+                        "id": "gid://shopify/Collection/298364960851",
+                        "title": "Copo",
+                        "handle": "copo"
+                    }
+                },
+                {
+                    "node": {
+                        "id": "gid://shopify/Collection/299211325523",
+                        "title": "Necessaire",
+                        "handle": "necessaire"
+                    }
+                },
+                {
+                    "node": {
+                        "id": "gid://shopify/Collection/299211456595",
+                        "title": "Guarda-Chuva",
+                        "handle": "guarda-chuva"
+                    }
+                }
+            ]
+        }
+    },
+    "extensions": {
+        "cost": {
+            "requestedQueryCost": 11,
+            "actualQueryCost": 8,
+            "throttleStatus": {
+                "maximumAvailable": 2000.0,
+                "currentlyAvailable": 1992,
+                "restoreRate": 100.0
+            }
+        }
+    }
+}

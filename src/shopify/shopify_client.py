@@ -283,6 +283,7 @@ class ShopifyGraphQLClient:
                         tags
                         createdAt
                         updatedAt
+                        featuredImage { url }
                         mf_unique_code: metafield(namespace: "product", key: "unique_code") { value }
                         mf_vendor: metafield(namespace: "product", key: "vendor") { value }
                         variants(first: 1) {
@@ -389,6 +390,14 @@ class ShopifyGraphQLClient:
                         handle
                         description
                         updatedAt
+                        ruleSet {
+                            appliedDisjunctively
+                            rules {
+                                column
+                                relation
+                                condition
+                            }
+                        }
                     }
                 }
                 pageInfo {
@@ -598,7 +607,7 @@ class ShopifyGraphQLClient:
                 handle
                 description
                 updatedAt
-                productsCount
+                productsCount { count }
             }
         }
         """

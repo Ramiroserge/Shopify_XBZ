@@ -44,94 +44,83 @@ class ProductTransformer:
         self.markup_calculator = MarkupCalculator()
         
         # Collection keyword mappings for collection assignment
-        # Format: {collection_handle: [keywords]} - Enhanced with more precise matching
+        # Format: {collection_handle: [keywords]}
         self.collection_keywords = {
+            'bloco-de-notas': [
+                'bloco de notas', 'bloco', 'notas', 'notes', 'notepad', 'memo', 'post it', 'sticky note',
+                'lembrete', 'anotação', 'anotacao', 
+            ],
+            'bolsa': [
+                'bolsa', 'bag', 'handbag', 'tote', 'shoulder', 'mensageiro', 'messenger', 'crossbody'
+            ],
+            'bolsa-termica': [
+                'bolsa termica', 'bolsa térmica', 'cooler bag', 'thermal bag', 'lancheira', 'bag térmica', 'bag termica', 'isolante', 'cooler'
+            ],
+            'cabo-usb': [
+                'cabo usb', 'usb cable', 'cabo', 'lightning', 'type-c', 'type c', 'micro usb', 'carregador', 'charger', 'dados', 'data cable'
+            ],
+            'caderneta': [
+                'caderneta', 'pocket notebook', 'moleskine', 'pequeno caderno', 'anotações', 'anotacoes', 'caderno', 'caderno de anotações'
+            ],
+            'caneta': [
+                'caneta', 'pen', 'esferográfica', 'esferografica', 'ballpoint', 'gel pen', 'roller', 'tinteiro'
+            ],
             'caneca': [
-                # Primary keywords (exact matches)
-                'caneca', 'xicara', 'xícara', 'mug', 'copo', 
-                # Secondary keywords
-                'cafe', 'café', 'chá', 'cha', 'bebida', 'drink', 'tumbler'
+                'caneca', 'xícara', 'xicara', 'mug'
+            ],
+            'chaveiro': [
+                'chaveiro', 'keychain', 'key ring', 'porta-chaves', 'porta chaves'
+            ],
+            'copo': [
+                'copo', 'copos', 'cup', 'tumbler', 'travel cup', 'drinkware', 'copo inox', 'copo de inox', 'copo térmico inox', 'copo térmico de inox',
+                'copo termico', 'copo térmico', 'long drink', 'shot', 'taça', 'taca', 'taça térmica', 'taça termica', 'porta copo'
+            ],
+            'fone': [
+                'fone de ouvido', 'headphone', 'earphone', 'headset', 'auricular', 'earbuds', 'in-ear', 'over-ear', 'microfone', 'microphone', 'áudio', 'audio'
             ],
             'garrafa': [
-                # Primary keywords
-                'garrafa', 'bottle', 'squeeze', 'cantil', 'flask',
-                # Thermal related
-                'termica', 'térmica', 'thermal', 'isolante', 'vacuum',
-                # Water related
-                'agua', 'água', 'water', 'hidratação', 'hidratacao'
+                'garrafa', 'bottle', 'cantil', 'flask', 'água', 'agua', 'garrafa termica', 'garrafa térmica', 'refil', 'refill'
             ],
-            'bolsas': [
-                # Bag types
-                'bolsa', 'bag', 'sacola', 'mochila', 'backpack', 
-                'necessaire', 'estojo', 'case', 'pochete', 'fanny pack',
-                # Specific bag terms
-                'shoulder bag', 'tote', 'messenger', 'laptop bag'
+            'kit-churrasco': [
+                'kit churrasco', 'churrasco', 'bbq', 'barbecue', 'faca', 'espetos', 'grelha'
             ],
-            'camisetas': [
-                # Clothing types
-                'camiseta', 'camisa', 'blusa', 'polo', 'regata', 'tank top',
-                't-shirt', 'tshirt', 'shirt', 'roupa', 'vestuario', 'vestuário',
-                # Clothing descriptors
-                'manga', 'sleeve', 'gola', 'collar'
+            'mochila': [
+                'mochila', 'backpack', 'laptop bag', 'school bag', 'daypack'
             ],
-            'tecnologia': [
-                # Tech accessories
-                'usb', 'cabo', 'cable', 'carregador', 'charger', 'power bank',
-                'fone', 'headphone', 'earphone', 'mouse', 'teclado', 'keyboard',
-                # Electronic terms
-                'eletrônico', 'eletronico', 'tech', 'digital', 'bluetooth',
-                'wireless', 'bateria', 'battery'
+            'mousepad': [
+                'mousepad', 'mouse pad', 'tapete mouse'
             ],
-            'cadernos': [
-                # Notebook types
-                'caderno', 'agenda', 'bloco', 'notebook', 'diary',
-                'anotacao', 'anotação', 'notes', 'journal',
-                # Paper products
-                'papel', 'paper', 'folha', 'sheet', 'planner'
+            'porta-cracha': [
+                'porta crachá', 'porta-crachá', 'badge holder', 'lanyard', 'crachá', 'cracha'
             ],
-            'acessorios': [
-                # Small accessories
-                'chaveiro', 'keychain', 'pin', 'botton', 'button', 'badge',
-                'adesivo', 'sticker', 'iman', 'imã', 'magnet',
-                # Small items
-                'broche', 'pendant', 'charm', 'trinket'
+            'power-bank': [
+                'power bank', 'powerbank', 'bateria externa', 'carregador portátil', 'portable charger'
             ],
-            'casa-decoracao': [
-                # Home items
-                'espelho', 'mirror', 'decoracao', 'decoração', 'decoration',
-                'casa', 'home', 'porta', 'door', 'suporte', 'stand', 'holder',
-                # Decorative items
-                'quadro', 'frame', 'vaso', 'vase', 'luminaria', 'luminária', 'lamp'
+            'sacochila': [
+                'sacochila', 'drawstring bag', 'gym sack', 'saco mochila'
             ],
-            'esportes': [
-                # Sports terms
-                'esporte', 'sport', 'academia', 'gym', 'fitness', 'exercicio', 'exercício',
-                'treino', 'workout', 'atletico', 'atlético', 'athletic',
-                # Sports equipment
-                'toalha', 'towel', 'garrafa esportiva', 'sports bottle'
+            'sacola': [
+                'sacola', 'shopping bag', 'eco bag', 'ecobag', 'bag'
             ],
-            'escritorio': [
-                # Office supplies
-                'caneta', 'pen', 'lapis', 'lápis', 'pencil', 'estojo', 'pencil case',
-                'organizador', 'organizer', 'mesa', 'desk', 'trabalho', 'work', 'office',
-                # Stationery
-                'papelaria', 'stationery', 'régua', 'ruler', 'marca-texto', 'highlighter'
+            'squeeze': [
+                'squeeze', 'sports bottle', 'garrafa esportiva'
             ],
-            'brindes-corporativos': [
-                # Corporate gifts
-                'brinde', 'gift', 'corporativo', 'corporate', 'empresa', 'company',
-                'executivo', 'executive', 'business', 'promocional', 'promotional',
-                # Business terms
-                'marketing', 'propaganda', 'advertising', 'brand', 'logo'
+            'suportes-de-celular': [
+                'suporte celular', 'suporte de celular', 'phone holder', 'phone stand', 'ring holder', 'car mount', 'suporte veicular'
             ],
-            'promocional': [
-                # Marketing items
-                'promocional', 'promotional', 'marketing', 'propaganda', 'advertising',
-                'divulgacao', 'divulgação', 'publicidade', 'publicity',
-                # Event terms
-                'evento', 'event', 'feira', 'trade show', 'exhibition'
+            'necessaire': [
+                'necessaire', 'nécessaire', 'toiletry bag', 'cosmetic bag'
             ],
-            'diversos': ['produto', 'item', 'geral', 'general']  # Generic fallback keywords
+            'guarda-chuva': [
+                'guarda-chuva', 'guarda chuva', 'umbrella', 'sombrinha', 'chuva', 'rain'
+            ],
+            'caixinha-de-som': [
+                'caixinha de som', 'caixa de som', 'speaker', 'bluetooth speaker', 'alto-falante', 'alto falante', 'sound box', 'mini speaker', 'som portátil', 'som portatil'
+            ],
+            'cartonaria': [
+                'cartonaria', 'cartonagem', 'paperboard', 'papel cartão', 'papel cartao', 'packaging', 'caixa'
+            ],
+            'diversos': ['produto', 'item', 'geral', 'general']
         }
         
         # Product type keyword mappings with scoring
@@ -436,24 +425,36 @@ class ProductTransformer:
         # Define collection priority (higher priority = better match when scores are equal)
         collection_priority = {
             'caneca': 10,
-            'garrafa': 9,
-            'bolsas': 8,
-            'camisetas': 8,
-            'tecnologia': 7,
-            'cadernos': 6,
-            'acessorios': 5,
-            'casa-decoracao': 4,
-            'esportes': 4,
-            'escritorio': 3,
-            'brindes-corporativos': 2,
-            'promocional': 1,
-            'diversos': 0  # Lowest priority (fallback)
+            'bolsa-termica': 9,
+            'copo': 9,
+            'garrafa': 8,
+            'squeeze': 8,
+            'power-bank': 8,
+            'fone': 6,
+            'cabo-usb': 7,
+            'mochila': 7,
+            'bolsa': 6,
+            'sacochila': 6,
+            'sacola': 6,
+            'mousepad': 5,
+            'porta-cracha': 5,
+            'caneta': 5,
+            'bloco-de-notas': 4,
+            'caderneta': 4,
+            'suportes-de-celular': 4,
+            'kit-churrasco': 3,
+            'necessaire': 3,
+            'guarda-chuva': 2,
+            'caixinha-de-som': 7,
+            'cartonaria': 2,
+            'diversos': 0
         }
         
         # Calculate scores for each collection based on keyword matches
         for collection_handle, keywords in self.collection_keywords.items():
             score = 0
             matched_keywords = []
+            exact_hit = False
             
             for keyword in keywords:
                 keyword_lower = keyword.lower()
@@ -463,15 +464,31 @@ class ProductTransformer:
                 word_boundary_pattern = rf'\b{re.escape(keyword_lower)}\b'
                 exact_matches = len(re.findall(word_boundary_pattern, text_to_analyze))
                 if exact_matches > 0:
-                    score += exact_matches * 10  # High score for exact word matches
+                    # Heavier weight for 'copo' to avoid bleed into 'fone'
+                    if collection_handle == 'copo' and keyword_lower.startswith('copo'):
+                        score += exact_matches * 14
+                    else:
+                        score += exact_matches * 10  # High score for exact word matches
+                    exact_hit = True
                     matched_keywords.append(f"{keyword}(exact:{exact_matches})")
                     continue
                 
                 # Substring matching (lower score)
                 if keyword_lower in text_to_analyze:
                     substring_matches = text_to_analyze.count(keyword_lower)
-                    score += substring_matches * 3  # Lower score for substring matches
+                    # Slightly boost copo substring weight to fight near-misses
+                    if collection_handle == 'copo' and keyword_lower.startswith('copo'):
+                        score += substring_matches * 5
+                    elif collection_handle == 'fone':
+                        # Make fone substring hits weak to avoid false positives
+                        score += substring_matches * 1
+                    else:
+                        score += substring_matches * 3  # Lower score for substring matches
                     matched_keywords.append(f"{keyword}(sub:{substring_matches})")
+            
+            # For 'fone', require at least one exact audio-term hit; otherwise discard weak substring-only matches
+            if collection_handle == 'fone' and not exact_hit:
+                score = 0
             
             # Apply collection priority as tiebreaker
             priority_bonus = collection_priority.get(collection_handle, 0) * 0.1
@@ -481,6 +498,16 @@ class ProductTransformer:
                 collection_scores[collection_handle] = final_score
                 logger.debug(f"  ✓ Collection '{collection_handle}': score={final_score:.1f} (base:{score}, priority:{priority_bonus:.1f}) - matched: {matched_keywords}")
         
+        # Additional disambiguation:
+        # - Prefer 'copo' over 'fone' when both matched
+        # - Prefer 'fone' over 'cabo-usb' if explicit audio terms matched and usb-only matches are weak
+        if 'copo' in collection_scores and 'fone' in collection_scores and collection_scores.get('copo', 0) > 0:
+            collection_scores['fone'] = 0
+        if 'fone' in collection_scores and 'cabo-usb' in collection_scores:
+            # If fone has an exact match (score likely >= 10) and cabo-usb is low (<10), prefer fone
+            if collection_scores['fone'] >= 10 and collection_scores['cabo-usb'] < 10:
+                collection_scores['cabo-usb'] = 0
+
         # Determine the BEST collection (highest score)
         best_collection = None
         if collection_scores:
@@ -1126,7 +1153,7 @@ class ProductTransformer:
                 'title': name,
                 'descriptionHtml': description,
                 'productType': product_type,
-                'status': 'DRAFT',  # Always start as draft for safety
+                'status': 'ACTIVE',
                 
                 # Universal product ID for cross-platform comparison
                 'universal_product_id': universal_product_id,
