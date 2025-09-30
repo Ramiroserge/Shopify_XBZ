@@ -290,9 +290,11 @@ def log_operation_metrics(func_name: str, start_time: float, success: bool, erro
     duration = time.time() - start_time
     
     if success:
-        logger.info(f"✅ {func_name} completed successfully in {duration:.2f}s")
+        # Log completion to file only (detailed logs), not console
+        logger.debug(f"✅ {func_name} completed successfully in {duration:.2f}s")
     else:
         error_type = type(error).__name__ if error else "Unknown"
+        # Errors should still show on console
         logger.error(f"❌ {func_name} failed after {duration:.2f}s - {error_type}: {error}")
 
 
@@ -323,7 +325,8 @@ def resilient_operation(
             start_time = time.time()
             
             try:
-                logger.info(f"🚀 Starting {op_name}...")
+                # Log to file only (detailed logs), not console
+                logger.debug(f"🚀 Starting {op_name}...")
                 result = func(*args, **kwargs)
                 log_operation_metrics(op_name, start_time, success=True)
                 return result

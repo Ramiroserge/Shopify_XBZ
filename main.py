@@ -27,9 +27,15 @@ from utils.health_server import start_health_server
 
 # Configure comprehensive logging
 def setup_logging():
-    """Setup comprehensive logging configuration."""
+    """Setup comprehensive logging configuration with file logging and clean console output."""
+    import os
+    from datetime import datetime
+    
     # Ensure logs directory exists
     Path("logs").mkdir(exist_ok=True)
+    
+    # Create timestamped log files
+    timestamp = datetime.now().strftime("%Y-%m-%d_%H-%M-%S")
     
     # Configure root logger
     log_level = logging.INFO
@@ -40,41 +46,49 @@ def setup_logging():
     detailed_formatter = logging.Formatter(
         '%(asctime)s - %(name)s - %(levelname)s - %(funcName)s:%(lineno)d - %(message)s'
     )
-    simple_formatter = logging.Formatter(
-        '%(asctime)s - %(levelname)s - %(message)s'
+    progress_formatter = logging.Formatter(
+        '%(message)s'  # Clean progress messages without timestamps
     )
     
     # Configure root logger
     root_logger = logging.getLogger()
-    root_logger.setLevel(log_level)
+    root_logger.setLevel(logging.DEBUG)  # Capture everything to files
     
     # Remove existing handlers
     for handler in root_logger.handlers[:]:
         root_logger.removeHandler(handler)
     
-    # Console handler
+    # Console handler - ONLY for progress and critical errors
     console_handler = logging.StreamHandler(sys.stdout)
-    console_handler.setLevel(log_level)
-    console_handler.setFormatter(simple_formatter)
+    console_handler.setLevel(logging.WARNING)  # Only show warnings and errors on console
+    console_handler.setFormatter(progress_formatter)
     root_logger.addHandler(console_handler)
     
-    # File handler for detailed logs
-    file_handler = logging.FileHandler('logs/etl_process.log', mode='a', encoding='utf-8')
+    # File handler for ALL detailed logs
+    file_handler = logging.FileHandler(f'logs/etl-{timestamp}.log', mode='a', encoding='utf-8')
     file_handler.setLevel(logging.DEBUG)
     file_handler.setFormatter(detailed_formatter)
     root_logger.addHandler(file_handler)
     
     # Separate error log file
-    error_handler = logging.FileHandler('logs/etl_errors.log', mode='a', encoding='utf-8')
+    error_handler = logging.FileHandler('logs/etl-errors.log', mode='a', encoding='utf-8')
     error_handler.setLevel(logging.ERROR)
     error_handler.setFormatter(detailed_formatter)
     root_logger.addHandler(error_handler)
     
     # Performance log file
     perf_logger = logging.getLogger('performance')
-    perf_handler = logging.FileHandler('logs/etl_performance.log', mode='a', encoding='utf-8')
+    perf_handler = logging.FileHandler('logs/etl-performance.log', mode='a', encoding='utf-8')
     perf_handler.setFormatter(logging.Formatter('%(asctime)s - %(message)s'))
     perf_logger.addHandler(perf_handler)
+    
+    # Progress logger for clean screen output
+    progress_logger = logging.getLogger('progress')
+    progress_handler = logging.StreamHandler(sys.stdout)
+    progress_handler.setLevel(logging.INFO)
+    progress_handler.setFormatter(progress_formatter)
+    progress_logger.addHandler(progress_handler)
+    progress_logger.propagate = False  # Don't propagate to root logger
     perf_logger.setLevel(logging.INFO)
     
     # Reduce noise from external libraries
@@ -205,10 +219,16 @@ def run_shopify_loading(args):
         
         # Load products with built-in resilience
         logger.info(f"Loading products from: {csv_path}")
-        if args.limit:
-            logger.info(f"Limiting to {args.limit} products for testing")
-            
-        summary = loader.load_products(csv_path, limit=args.limit)
+        logger.info(f"DEBUG: args.limit = {args.limit} (type: {type(args.limit)})")
+        
+        # Use CLI limit directly - no ENV fallback needed
+        effective_limit = args.limit
+        if effective_limit is not None and effective_limit > 0:
+            logger.info(f"Limiting to {effective_limit} products for testing")
+        else:
+            logger.info("No limit provided; processing all products")
+
+        summary = loader.load_products(csv_path, limit=effective_limit)
         
         # Validate results
         if not summary or 'execution' not in summary:
@@ -220,7 +240,7 @@ def run_shopify_loading(args):
         logger.info("Shopify product loading completed!")
         logger.info(f"📊 Loading Summary:")
         logger.info(f"  Transformation: {summary['transformation']['total_processed']} products processed")
-        logger.info(f"  Processing: {summary['processing']['to_create']} to create, {summary['processing']['to_update']} to update")
+        logger.info(f"  Processing: {execution['created']} created, {execution['updated']} updated, {execution.get('skipped', 0)} skipped")
         logger.info(f"  Execution: {execution['created']} created, {execution['updated']} updated")
         logger.info(f"  Collection assignments: {execution['collection_assignments']}")
         logger.info(f"  Errors: {len(execution['errors'])}")

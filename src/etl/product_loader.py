@@ -49,6 +49,7 @@ class ShopifyProductLoader:
         self.resolved_product_ids = {}  # Map unique_code -> product_id for created/updated products
         self.collections_by_id = {}  # Map collection_id -> collection data
         self.unique_code_to_sku = {}  # Map unique_code -> SKU for fallback ID resolution
+        self.processed_product_ids = set()  # Track product IDs processed in this run to avoid duplicates
         
         # Cache for location ID
         self._location_id = None
@@ -296,6 +297,14 @@ class ShopifyProductLoader:
             if xbz_description != shopify_description:
                 differences.append(f"description: content differs")
             
+            # 2b. Compare PICTURE URL (featured image)
+            xbz_featured_image = xbz_product.get('featuredImage') or {}
+            shopify_featured_image = shopify_product.get('featuredImage') or {}
+            xbz_image_url = xbz_featured_image.get('originalSource', '').strip()
+            shopify_image_url = shopify_featured_image.get('originalSource', '').strip()
+            if xbz_image_url != shopify_image_url:
+                differences.append(f"image: '{shopify_image_url}' → '{xbz_image_url}'")
+            
             # 3. Compare VENDOR (Shopify display vendor should be WeMadan)
             xbz_vendor = "WeMadan"
             shopify_vendor = shopify_product.get('vendor', '').strip()
@@ -346,13 +355,19 @@ class ShopifyProductLoader:
                 if xbz_price != shopify_price:
                     differences.append(f"price: '{shopify_price}' → '{xbz_price}'")
                 
-                # 8. Compare WEIGHT
+                # 8. Compare SKU
+                xbz_sku = str(xbz_variant.get('sku', '')).strip()
+                shopify_sku = str(shopify_variant.get('sku', '')).strip()
+                if xbz_sku != shopify_sku:
+                    differences.append(f"sku: '{shopify_sku}' → '{xbz_sku}'")
+                
+                # 9. Compare WEIGHT
                 xbz_weight = float(xbz_variant.get('weight', 0))
                 shopify_weight = float(shopify_variant.get('weight', 0))
                 if abs(xbz_weight - shopify_weight) > 0.01:  # Allow small floating point differences
                     differences.append(f"weight: {shopify_weight}g → {xbz_weight}g")
                 
-                # 9. Compare AVAILABLE QUANTITY
+                # 10. Compare AVAILABLE QUANTITY
                 xbz_inventory_data = xbz_variant.get('inventoryQuantities', [{}])
                 xbz_inventory = int(xbz_inventory_data[0].get('availableQuantity', 0)) if xbz_inventory_data else 0
                 shopify_inventory = int(shopify_variant.get('inventoryQuantity', 0))
@@ -1259,7 +1274,7 @@ class ShopifyProductLoader:
     
     def process_products(self, transformed_products: List[Dict[str, Any]]) -> Dict[str, Any]:
         """
-        Process all transformed products and determine actions.
+        Process all transformed products in a single loop: compare → create/update/skip with collection assignment.
         
         Args:
             transformed_products: List of transformed XBZ products
@@ -1267,12 +1282,34 @@ class ShopifyProductLoader:
         Returns:
             Processing summary
         """
-        logger.info(f"Processing {len(transformed_products)} transformed products...")
+        import time
+        from datetime import datetime
+        
+        logger.info(f"Processing {len(transformed_products)} transformed products in single loop...")
+        
+        # Progress tracking
+        total_products = len(transformed_products)
+        start_time = time.time()
+        last_progress_time = start_time
+        progress_logger = logging.getLogger('progress')
         
         # Track seen codes to prevent duplicates within the same run
         seen_codes = set(self.existing_products.keys())
         
-        skipped_count = 0
+        # Results tracking
+        results = {
+            'created': 0,
+            'updated': 0,
+            'skipped': 0,
+            'collection_assignments': 0,
+            'published': 0,
+            'errors': []
+        }
+        
+        # Show initial progress
+        progress_logger.info(f"🚀 Starting product processing... ({total_products} products)")
+        progress_logger.info("📁 Detailed logs: logs/etl-*.log")
+        progress_logger.info("")
 
         for product in transformed_products:
             unique_code = self._normalize_unique_code(product.get('unique_code'))
@@ -1281,72 +1318,467 @@ class ShopifyProductLoader:
                 logger.warning(f"Product {product.get('title')} has no unique_code, skipping")
                 continue
             
-            # Check if product exists in Shopify based on unique_code or SKU fallback
+            product_title = product.get('title', 'Unknown')
             transformed_sku = self._extract_sku_from_transformed(product)
+            
+            # Check if product exists in Shopify based on unique_code or SKU fallback
             if unique_code in self.existing_products or (transformed_sku in self.existing_products_by_sku):
                 # Product exists, compare and update if needed
                 shopify_product = self.existing_products.get(unique_code) or self.existing_products_by_sku.get(transformed_sku)
                 needs_update = self.compare_products(product, shopify_product)
                 
                 if needs_update:
-                    self.products_to_update.append({
-                        'product': product,
-                        'shopify_product': shopify_product
-                    })
-                    logger.info(f"Product {product.get('title')} (code: {unique_code}) will be updated")
+                    logger.info(f"Updating product: {product_title}")
+                    try:
+                        # Update the product
+                        update_result = self._update_product_complete(product, shopify_product)
+                        if update_result['success']:
+                            results['updated'] += 1
+                            results['collection_assignments'] += update_result.get('collection_assignments', 0)
+                            logger.debug(f"✅ Successfully updated product: {product_title}")
+                        else:
+                            results['errors'].extend(update_result.get('errors', []))
+                            logger.error(f"❌ Failed to update product: {product_title}")
+                    except Exception as e:
+                        logger.error(f"Error updating product {product_title}: {e}")
+                        results['errors'].append(str(e))
                 else:
-                    skipped_count += 1
-                    logger.info(f"Product {product.get('title')} (code: {unique_code}) is up to date, no changes needed")
+                    results['skipped'] += 1
+                    logger.debug(f"⏭️ Product {product_title} (code: {unique_code}) is up to date, no changes needed")
             else:
                 # Prevent duplicate creations within the same batch
                 if unique_code in seen_codes:
                     logger.warning(f"Duplicate unique_code '{unique_code}' detected in input batch - skipping subsequent occurrence")
                     continue
-                # Product doesn't exist, add to create list
-                self.products_to_create.append(product)
-                logger.info(f"Product {product.get('title')} (code: {unique_code}) will be created")
-                seen_codes.add(unique_code)
-        
-        # Process collection assignments for all products
-        logger.info(f"Checking collection assignments for {len(self.products_to_create)} products to create and {len(self.products_to_update)} products to update")
-        for product_item in self.products_to_create + [item['product'] for item in self.products_to_update]:
-            collection_handles = product_item.get('processing_metadata', {}).get('collection_handles', [])
-            # Enforce default 'diversos' if empty or unresolved
-            if not collection_handles:
-                collection_handles = ['diversos']
-            # Enforce exactly ONE collection
-            if isinstance(collection_handles, list) and len(collection_handles) > 1:
-                collection_handles = [collection_handles[0]]
-            product_title = product_item.get('title', 'Unknown')
-            unique_code = self._normalize_unique_code(product_item.get('unique_code', ''))
-            
-            logger.debug(f"Product '{product_title}' (code: {unique_code}): collection_handles = {collection_handles}")
-            
-            if collection_handles:
-                # Store collection assignment for later execution
-                self.collection_assignments[unique_code] = collection_handles
-                # Track sku for this unique_code for later fallback resolution
+                
+                # Product doesn't exist, create it
+                logger.info(f"Creating product: {product_title}")
                 try:
-                    sku = self._extract_sku_from_transformed(product_item)
-                    if sku:
-                        self.unique_code_to_sku[unique_code] = sku
-                except Exception:
-                    pass
-                logger.info(f"Product '{product_title}' (code: {unique_code}) assigned to collections: {collection_handles}")
-            else:
-                logger.warning(f"Product '{product_title}' (code: {unique_code}) has no collection handles assigned")
+                    create_result = self._create_product_complete(product)
+                    if create_result['success']:
+                        results['created'] += 1
+                        results['collection_assignments'] += create_result.get('collection_assignments', 0)
+                        results['published'] += create_result.get('published', 0)
+                        logger.debug(f"✅ Successfully created product: {product_title}")
+                    else:
+                        results['errors'].extend(create_result.get('errors', []))
+                        logger.error(f"❌ Failed to create product: {product_title}")
+                except Exception as e:
+                    logger.error(f"Error creating product {product_title}: {e}")
+                    results['errors'].append(str(e))
+                
+                seen_codes.add(unique_code)
+            
+            # Progress display - show every 100 products or every 30 seconds
+            current_time = time.time()
+            processed_count = results['created'] + results['updated'] + results['skipped']
+            
+            should_show_progress = (
+                processed_count % 100 == 0 or  # Every 100 products
+                (current_time - last_progress_time) >= 30 or  # Every 30 seconds
+                processed_count == total_products  # Final update
+            )
+            
+            if should_show_progress:
+                elapsed_time = current_time - start_time
+                progress_percent = (processed_count / total_products) * 100
+                
+                # Calculate ETA
+                if processed_count > 0:
+                    avg_time_per_product = elapsed_time / processed_count
+                    remaining_products = total_products - processed_count
+                    eta_seconds = remaining_products * avg_time_per_product
+                    eta_str = f"ETA: {int(eta_seconds//60)}m {int(eta_seconds%60)}s"
+                else:
+                    eta_str = "ETA: calculating..."
+                
+                # Clean progress display
+                progress_logger.info(
+                    f"🔄 Progress: {processed_count:,}/{total_products:,} "
+                    f"({progress_percent:.1f}%) | "
+                    f"✅ {results['created']:,} created | "
+                    f"🔄 {results['updated']:,} updated | "
+                    f"⏭️ {results['skipped']:,} skipped | "
+                    f"⚠️ {len(results['errors'])} errors | "
+                    f"{eta_str}"
+                )
+                last_progress_time = current_time
         
-        logger.info(f"Products to create: {len(self.products_to_create)}")
-        logger.info(f"Products to update: {len(self.products_to_update)}")
-        logger.info(f"Collection assignments: {len(self.collection_assignments)}")
+        # Final summary
+        elapsed_time = time.time() - start_time
+        progress_logger.info("")
+        progress_logger.info("🎉 Processing completed!")
+        progress_logger.info(f"📊 Final Results:")
+        progress_logger.info(f"   ✅ Created: {results['created']:,} products")
+        progress_logger.info(f"   🔄 Updated: {results['updated']:,} products") 
+        progress_logger.info(f"   ⏭️ Skipped: {results['skipped']:,} products")
+        progress_logger.info(f"   📁 Collection assignments: {results['collection_assignments']:,}")
+        progress_logger.info(f"   🌐 Published: {results['published']:,} products")
+        progress_logger.info(f"   ⚠️ Errors: {len(results['errors'])}")
+        progress_logger.info(f"   ⏱️ Total time: {int(elapsed_time//60)}m {int(elapsed_time%60)}s")
+        progress_logger.info("")
+        
+        logger.info(f"Single-loop processing completed!")
+        logger.info(f"Created: {results['created']} products")
+        logger.info(f"Updated: {results['updated']} products")
+        logger.info(f"Skipped: {results['skipped']} products")
+        logger.info(f"Collection assignments: {results['collection_assignments']}")
+        logger.info(f"Published: {results['published']} products")
+        logger.info(f"Errors: {len(results['errors'])}")
         
         return {
             'total_processed': len(transformed_products),
-            'to_create': len(self.products_to_create),
-            'to_update': len(self.products_to_update),
-            'collection_assignments': len(self.collection_assignments),
-            'skipped': skipped_count
+            'created': results['created'],
+            'updated': results['updated'],
+            'skipped': results['skipped'],
+            'collection_assignments': results['collection_assignments'],
+            'published': results['published'],
+            'errors': results['errors']
         }
+    
+    def _create_product_complete(self, product: Dict[str, Any]) -> Dict[str, Any]:
+        """
+        Create a complete product with all fields and collection assignment.
+        
+        Args:
+            product: Transformed XBZ product
+            
+        Returns:
+            Result dictionary with success status and details
+        """
+        result = {
+            'success': False,
+            'collection_assignments': 0,
+            'published': 0,
+            'errors': []
+        }
+        
+        try:
+            # Step 1: Create the product with basic info
+            mutation, input_data = self.create_product_mutation(product)
+            response = self.shopify_client._make_request(mutation, {"input": input_data})
+
+            if 'productCreate' in response.get('data', {}):
+                product_data = response['data']['productCreate']
+                if product_data.get('product'):
+                    title = product_data['product']['title']
+                    product_id = product_data['product']['id']
+                    logger.debug(f"Step 1 - Created product: {title}")
+                    
+                    # Store product ID for collection assignment
+                    unique_code = self._normalize_unique_code(product.get('unique_code', ''))
+                    if unique_code:
+                        self.created_product_ids[unique_code] = product_id
+                        self.resolved_product_ids[unique_code] = product_id
+                    self.processed_product_ids.add(product_id)
+
+                    # Step 2: Update variant with pricing and inventory
+                    if product.get('variants'):
+                        try:
+                            location_id = self.get_location_id()
+                            variant_id, inventory_item_id = self.get_default_variant(product_id)
+
+                            # Update price, SKU, and weight
+                            v = product['variants'][0] or {}
+                            sku = v.get('sku') or ""
+                            price = str(v.get('price') or "0")
+                            weight = v.get('weight')
+
+                            m_var, vars_var = self.variant_bulk_update_mutation(product_id, variant_id, sku, price, weight)
+                            resp_var = self.shopify_client._make_request(m_var, vars_var)
+                            var_errors = (resp_var or {}).get("data", {}).get("productVariantsBulkUpdate", {}).get("userErrors", [])
+                            if var_errors:
+                                logger.warning(f"Variant bulk update errors: {var_errors}")
+                                result['errors'].extend(var_errors)
+                            else:
+                                logger.debug(f"Step 2a - Updated variant price/SKU for: {title}")
+
+                            # Update inventory
+                            desired_available = int((v.get("inventoryQuantities") or [{}])[0].get("availableQuantity", 0))
+                            if desired_available > 0:
+                                current_available = self.get_current_available(inventory_item_id, location_id)
+                                mutation, variables = self.inventory_adjust_quantities(
+                                    inventory_item_id, location_id, desired_available, current=current_available
+                                )
+                                if mutation and variables:
+                                    resp_adj = self.shopify_client._make_request(mutation, variables)
+                                    adj_errors = (resp_adj or {}).get("data", {}).get("inventoryAdjustQuantities", {}).get("userErrors", [])
+                                    if adj_errors:
+                                        logger.warning(f"Inventory adjustment errors: {adj_errors}")
+                                        result['errors'].extend(adj_errors)
+                                    else:
+                                        logger.debug(f"Step 2b - Updated inventory for: {title}")
+
+                        except Exception as e:
+                            logger.error(f"Error updating variant for {title}: {e}")
+                            result['errors'].append(f"Variant update error: {str(e)}")
+
+                    # Step 3: Attach image if available
+                    featured_image = product.get('featuredImage') or {}
+                    if featured_image.get('originalSource'):
+                        try:
+                            image_url = featured_image['originalSource']
+                            mutation, variables = self.attach_product_image_mutation(product_id, image_url)
+                            response = self.shopify_client._make_request(mutation, variables)
+                            img_errors = response.get('data', {}).get('productCreateMedia', {}).get('userErrors', [])
+                            if img_errors:
+                                logger.warning(f"Image attachment errors: {img_errors}")
+                                result['errors'].extend(img_errors)
+                            else:
+                                logger.debug(f"Step 2c - Attached image for: {title}")
+                        except Exception as e:
+                            logger.error(f"Error attaching image for {title}: {e}")
+                            result['errors'].append(f"Image attachment error: {str(e)}")
+
+                    # Step 4: Publish to Online Store
+                    try:
+                        if self.publish_product_to_online_store(product_id):
+                            result['published'] = 1
+                            logger.debug(f"Step 2e - Published to Online Store: {title}")
+                    except Exception as e:
+                        logger.warning(f"Error publishing product {title}: {e}")
+                        result['errors'].append(f"Publishing error: {str(e)}")
+
+                    # Step 5: Collection assignment
+                    if unique_code:
+                        collection_handles = product.get('processing_metadata', {}).get('collection_handles', [])
+                        if not collection_handles:
+                            collection_handles = ['diversos']
+                        if isinstance(collection_handles, list) and len(collection_handles) > 1:
+                            collection_handles = [collection_handles[0]]
+                        
+                        if collection_handles:
+                            try:
+                                collection_ids = self._get_collection_ids_from_handles(collection_handles)
+                                if collection_ids:
+                                    for collection_id in collection_ids:
+                                        try:
+                                            c_obj = self.collections_by_id.get(collection_id) or {}
+                                            if c_obj.get('ruleSet'):
+                                                logger.info(f"Skipping manual assignment to smart collection '{c_obj.get('title','Unknown')}'")
+                                                continue
+                                            
+                                            mutation, variables = self.assign_product_to_collections_mutation(product_id, [])
+                                            variables['id'] = collection_id
+                                            variables['productIds'] = [product_id]
+                                            
+                                            response = self.shopify_client._make_request(mutation, variables)
+                                            
+                                            if 'data' in response and 'collectionAddProducts' in response['data']:
+                                                collection_data = response['data']['collectionAddProducts']
+                                                collection_errors = collection_data.get('userErrors', [])
+                                                
+                                                if not collection_errors:
+                                                    result['collection_assignments'] += 1
+                                                    logger.debug(f"Successfully assigned product to collection: {collection_data.get('collection', {}).get('title', 'Unknown')}")
+                                                else:
+                                                    logger.warning(f"Collection assignment errors: {collection_errors}")
+                                                    result['errors'].extend(collection_errors)
+                                        except Exception as e:
+                                            logger.error(f"Error assigning product to collection {collection_id}: {e}")
+                                            result['errors'].append(f"Collection assignment error: {str(e)}")
+                            except Exception as e:
+                                logger.error(f"Error processing collection assignments for {unique_code}: {e}")
+                                result['errors'].append(f"Collection processing error: {str(e)}")
+
+                    result['success'] = True
+                    logger.debug(f"🎉 Successfully created complete product: {title}")
+
+                else:
+                    errors = product_data.get('userErrors', [])
+                    result['errors'].extend(errors)
+                    logger.error(f"Failed to create product {product.get('title')}: {errors}")
+            else:
+                logger.error(f"Unexpected product creation response: {response}")
+                result['errors'].append("Unexpected response from product creation")
+
+        except Exception as e:
+            logger.error(f"Error creating product {product.get('title')}: {e}")
+            result['errors'].append(str(e))
+
+        return result
+    
+    def _update_product_complete(self, product: Dict[str, Any], shopify_product: Dict[str, Any]) -> Dict[str, Any]:
+        """
+        Update a complete product with all fields and collection assignment.
+        
+        Args:
+            product: Transformed XBZ product
+            shopify_product: Existing Shopify product
+            
+        Returns:
+            Result dictionary with success status and details
+        """
+        result = {
+            'success': False,
+            'collection_assignments': 0,
+            'errors': []
+        }
+        
+        try:
+            product_title = product.get('title', 'Unknown')
+            product_id = shopify_product['id']
+            unique_code = self._normalize_unique_code(product.get('unique_code', ''))
+
+            # Step 1: Update product-level fields
+            product_updates = {
+                'title': product.get('title'),
+                'descriptionHtml': product.get('descriptionHtml'),
+                'productType': product.get('productType'),
+                'vendor': 'WeMadan',
+                'tags': self._prepare_tags_for_shopify(product.get('processing_metadata', {}).get('tags', '')),
+                'status': (product.get('status') or 'ACTIVE').strip().upper()
+            }
+            
+            mutation, input_data = self.update_product_mutation(product_id, product_updates)
+            response = self.shopify_client._make_request(mutation, {"input": input_data})
+
+            if 'productUpdate' in response.get('data', {}):
+                product_data = response['data']['productUpdate']
+                if product_data.get('product'):
+                    logger.info(f"  ✓ Updated product fields for: {product_title}")
+                    
+                    # Store product ID for collection assignment
+                    if unique_code:
+                        self.resolved_product_ids[unique_code] = product_id
+                    self.processed_product_ids.add(product_id)
+
+                    # Step 2: Update variant fields
+                    variant_data = product.get('variants', [{}])[0] if product.get('variants') else {}
+                    if variant_data:
+                        try:
+                            location_id = self.get_location_id()
+                            variant_id, inventory_item_id = self.get_default_variant(product_id)
+                            
+                            price = str(variant_data.get('price', '0'))
+                            sku = str(variant_data.get('sku', ''))
+                            weight = variant_data.get('weight')
+                            
+                            mutation, variables = self.variant_bulk_update_mutation(product_id, variant_id, sku, price, weight)
+                            response = self.shopify_client._make_request(mutation, variables)
+                            
+                            var_errors = response.get('data', {}).get('productVariantsBulkUpdate', {}).get('userErrors', [])
+                            if var_errors:
+                                logger.warning(f"Variant update errors for {product_title}: {var_errors}")
+                                result['errors'].extend(var_errors)
+                            else:
+                                logger.info(f"  ✓ Updated variant (price: {price}, SKU: {sku}, weight: {weight}g) for: {product_title}")
+                            
+                            # Step 3: Update inventory
+                            inventory_data = variant_data.get('inventoryQuantities', [{}])
+                            desired_inventory = int(inventory_data[0].get('availableQuantity', 0)) if inventory_data else 0
+                            current_inventory = self.get_current_available(inventory_item_id, location_id)
+                            
+                            mutation, variables = self.inventory_adjust_quantities(
+                                inventory_item_id, location_id, desired_inventory, current=current_inventory
+                            )
+                            
+                            if mutation and variables:
+                                response = self.shopify_client._make_request(mutation, variables)
+                                inv_errors = response.get('data', {}).get('inventoryAdjustQuantities', {}).get('userErrors', [])
+                                if inv_errors:
+                                    logger.warning(f"Inventory update errors for {product_title}: {inv_errors}")
+                                    result['errors'].extend(inv_errors)
+                                else:
+                                    delta = desired_inventory - current_inventory
+                                    logger.info(f"  ✓ Updated inventory for {product_title}: {current_inventory} → {desired_inventory} (delta: {delta:+d})")
+                            else:
+                                logger.info(f"  ✓ No inventory adjustment needed for {product_title}")
+                                    
+                        except Exception as e:
+                            logger.error(f"Error updating variants for {product_title}: {e}")
+                            result['errors'].append(f"Variant update error for {product_title}: {str(e)}")
+
+                    # Step 4: Update image if different
+                    xbz_featured_image = product.get('featuredImage') or {}
+                    shopify_featured_image = shopify_product.get('featuredImage') or {}
+                    xbz_image_url = xbz_featured_image.get('originalSource', '').strip()
+                    shopify_image_url = shopify_featured_image.get('originalSource', '').strip()
+                    if xbz_image_url and xbz_image_url != shopify_image_url:
+                        try:
+                            mutation, variables = self.attach_product_image_mutation(product_id, xbz_image_url)
+                            response = self.shopify_client._make_request(mutation, variables)
+                            img_errors = response.get('data', {}).get('productCreateMedia', {}).get('userErrors', [])
+                            if img_errors:
+                                logger.warning(f"Image update errors for {product_title}: {img_errors}")
+                                result['errors'].extend(img_errors)
+                            else:
+                                logger.info(f"  ✓ Updated image for: {product_title}")
+                        except Exception as e:
+                            logger.error(f"Error updating image for {product_title}: {e}")
+                            result['errors'].append(f"Image update error: {str(e)}")
+
+                    # Step 5: Collection assignment
+                    if unique_code:
+                        collection_handles = product.get('processing_metadata', {}).get('collection_handles', [])
+                        if not collection_handles:
+                            collection_handles = ['diversos']
+                        if isinstance(collection_handles, list) and len(collection_handles) > 1:
+                            collection_handles = [collection_handles[0]]
+                        
+                        if collection_handles:
+                            try:
+                                collection_ids = self._get_collection_ids_from_handles(collection_handles)
+                                if collection_ids:
+                                    # Get current collections for this product to avoid duplicates
+                                    current_collections = self.get_product_collections(product_id)
+                                    current_manual_ids = {c['id'] for c in current_collections if not c.get('ruleSet')}
+                                    
+                                    # Assign product to each collection (only if not already there)
+                                    for collection_id in collection_ids:
+                                        try:
+                                            c_obj = self.collections_by_id.get(collection_id) or {}
+                                            if c_obj.get('ruleSet'):
+                                                logger.info(f"Skipping manual assignment to smart collection '{c_obj.get('title','Unknown')}'")
+                                                continue
+                                            
+                                            # Skip if already in this collection
+                                            if collection_id in current_manual_ids:
+                                                logger.info(f"Product already in collection '{c_obj.get('title','Unknown')}' - skipping")
+                                                continue
+                                            
+                                            mutation, variables = self.assign_product_to_collections_mutation(product_id, [])
+                                            variables['id'] = collection_id
+                                            variables['productIds'] = [product_id]
+                                            
+                                            response = self.shopify_client._make_request(mutation, variables)
+                                            
+                                            if 'data' in response and 'collectionAddProducts' in response['data']:
+                                                collection_data = response['data']['collectionAddProducts']
+                                                collection_errors = collection_data.get('userErrors', [])
+                                                
+                                                if not collection_errors:
+                                                    result['collection_assignments'] += 1
+                                                    logger.debug(f"Successfully assigned product to collection: {collection_data.get('collection', {}).get('title', 'Unknown')}")
+                                                else:
+                                                    logger.warning(f"Collection assignment errors: {collection_errors}")
+                                                    result['errors'].extend(collection_errors)
+                                            else:
+                                                logger.warning(f"Unexpected collection assignment response: {response}")
+                                                
+                                        except Exception as e:
+                                            logger.error(f"Error assigning product to collection {collection_id}: {e}")
+                                            result['errors'].append(f"Collection assignment error: {str(e)}")
+                            except Exception as e:
+                                logger.error(f"Error processing collection assignments for {unique_code}: {e}")
+                                result['errors'].append(f"Collection processing error: {str(e)}")
+
+                    result['success'] = True
+                    logger.info(f"🎉 Successfully updated complete product: {product_title}")
+
+                else:
+                    errors = product_data.get('userErrors', [])
+                    result['errors'].extend(errors)
+                    logger.error(f"Failed to update product {product_title}: {errors}")
+            else:
+                logger.error(f"Unexpected product update response for {product_title}: {response}")
+                result['errors'].append("Unexpected response from product update")
+
+        except Exception as e:
+            logger.error(f"Error updating product {product.get('title')}: {e}")
+            result['errors'].append(str(e))
+
+        return result
     
     def execute_operations(self) -> Dict[str, Any]:
         """
@@ -1385,7 +1817,7 @@ class ShopifyProductLoader:
                         results['created'] += 1
                         title = product_data['product']['title']
                         product_id = product_data['product']['id']
-                        logger.info(f"Step 1 - Created product: {title}")
+                        logger.debug(f"Step 1 - Created product: {title}")
                         
                         # Store product ID for collection assignment
                         unique_code = self._normalize_unique_code(product.get('unique_code', ''))
@@ -1415,7 +1847,7 @@ class ShopifyProductLoader:
                                 if var_errors:
                                     logger.warning(f"Variant bulk update errors: {var_errors}")
                                 else:
-                                    logger.info(f"Step 2a - Updated variant price/SKU for: {title}")
+                                    logger.debug(f"Step 2a - Updated variant price/SKU for: {title}")
 
                                 # --- 2b) Inventory (adjust available quantity only) ---
                                 # Desired available quantity from QuantidadeDisponivelEstoquePrincipal
@@ -1692,6 +2124,14 @@ class ShopifyProductLoader:
             logger.info(f"Step 3: Assigning products to collections... ({len(self.collection_assignments)} products with assignments)")
             for unique_code, collection_handles in self.collection_assignments.items():
                 logger.info(f"Processing collection assignment for product code '{unique_code}': {collection_handles}")
+                
+                # Debug: Check if this is a created or updated product
+                if unique_code in self.created_product_ids:
+                    logger.debug(f"Product '{unique_code}' was created in this run")
+                elif unique_code in self.existing_products:
+                    logger.debug(f"Product '{unique_code}' was updated in this run")
+                else:
+                    logger.warning(f"Product '{unique_code}' not found in created or existing products")
                 try:
                     # Find the created/updated product ID
                     product_id = None
@@ -1721,7 +2161,20 @@ class ShopifyProductLoader:
                         collection_ids = self._get_collection_ids_from_handles(collection_handles)
                         
                         if collection_ids:
-                            # Assign product to each collection
+                            # For newly created products, skip the current collections check
+                            # For existing products, check current collections to avoid duplicates
+                            is_newly_created = unique_code in self.created_product_ids
+                            
+                            if is_newly_created:
+                                logger.debug(f"Product '{unique_code}' is newly created - skipping current collections check")
+                                current_manual_ids = set()
+                            else:
+                                # Get current collections for this product to avoid duplicates
+                                current_collections = self.get_product_collections(product_id)
+                                current_manual_ids = {c['id'] for c in current_collections if not c.get('ruleSet')}
+                                logger.debug(f"Product '{unique_code}' current manual collections: {[c.get('title', 'Unknown') for c in current_collections if not c.get('ruleSet')]}")
+                            
+                            # Assign product to each collection (only if not already there)
                             for collection_id in collection_ids:
                                 try:
                                     # Skip smart (automated) collections; they assign via rules
@@ -1729,6 +2182,12 @@ class ShopifyProductLoader:
                                     if c_obj.get('ruleSet'):
                                         logger.info(f"Skipping manual assignment to smart collection '{c_obj.get('title','Unknown')}'")
                                         continue
+                                    
+                                    # Skip if already in this collection (only for existing products)
+                                    if collection_id in current_manual_ids:
+                                        logger.info(f"Product already in collection '{c_obj.get('title','Unknown')}' - skipping")
+                                        continue
+                                    
                                     mutation, variables = self.assign_product_to_collections_mutation(product_id, [])
                                     variables['id'] = collection_id  # Set the collection ID
                                     variables['productIds'] = [product_id]  # Set the product ID
@@ -1741,7 +2200,7 @@ class ShopifyProductLoader:
                                         
                                         if not collection_errors:
                                             results['collection_assignments'] += 1
-                                            logger.info(f"Successfully assigned product to collection: {collection_data.get('collection', {}).get('title', 'Unknown')}")
+                                            logger.debug(f"Successfully assigned product to collection: {collection_data.get('collection', {}).get('title', 'Unknown')}")
                                         else:
                                             logger.warning(f"Collection assignment errors: {collection_errors}")
                                     else:
@@ -1760,6 +2219,18 @@ class ShopifyProductLoader:
                                     if c_obj.get('ruleSet'):
                                         logger.info("Skipping fallback assignment to smart collection 'diversos'")
                                         continue
+                                    
+                                    # For newly created products, skip the current collections check
+                                    is_newly_created = unique_code in self.created_product_ids
+                                    
+                                    if not is_newly_created:
+                                        # Check if already in fallback collection (only for existing products)
+                                        current_collections = self.get_product_collections(product_id)
+                                        current_manual_ids = {c['id'] for c in current_collections if not c.get('ruleSet')}
+                                        if collection_id in current_manual_ids:
+                                            logger.info(f"Product already in fallback collection '{c_obj.get('title','Unknown')}' - skipping")
+                                            continue
+                                    
                                     mutation, variables = self.assign_product_to_collections_mutation(product_id, [])
                                     variables['id'] = collection_id
                                     variables['productIds'] = [product_id]
@@ -1787,126 +2258,6 @@ class ShopifyProductLoader:
                     results['errors'].append(f"Collection processing error: {str(e)}")
         else:
             logger.warning("Step 3: No collection assignments found - products may not be getting assigned to collections")
-
-        # Step 4: Update collections for ALL existing products (ignore limit)
-        try:
-            logger.info("Step 4: Reassigning collections for all existing Shopify products (ignoring input limit)...")
-            # Build a deduped map of all known products by id
-            all_products_by_id: Dict[str, Dict[str, Any]] = {}
-            # From unique_code-indexed map
-            for p in self.existing_products.values():
-                pid = p.get('id')
-                if pid:
-                    all_products_by_id[pid] = p
-            # From SKU-indexed map
-            for p in self.existing_products_by_sku.values():
-                pid = (p or {}).get('id')
-                if pid and pid not in all_products_by_id:
-                    all_products_by_id[pid] = p
-
-            logger.info(f"Step 4: Found {len(all_products_by_id)} existing products to process for collection assignment")
-
-            for product_id, shopify_product in all_products_by_id.items():
-                try:
-                    product_title = (shopify_product.get('title') or 'Unknown').strip()
-                    description = (shopify_product.get('descriptionHtml') or '').strip()
-
-                    # Compute collection handles using the same logic as for XBZ products
-                    handles = self.transformer.get_collection_assignments(product_title, description)
-                    if not handles:
-                        handles = ['diversos']
-
-                    # Always enforce exactly one collection
-                    if isinstance(handles, list) and len(handles) > 1:
-                        handles = [handles[0]]
-
-                    # Resolve to collection IDs
-                    collection_ids = self._get_collection_ids_from_handles(handles)
-
-                    if not collection_ids:
-                        # Fallback to 'diversos'
-                        collection_ids = self._get_collection_ids_from_handles(['diversos'])
-
-                    desired_handle = handles[0] if isinstance(handles, list) else handles
-                    # Log desired target
-                    try:
-                        desired_titles = [self.collections_by_id.get(cid, {}).get('title') for cid in collection_ids]
-                        logger.info(f"Step 4: '{product_title}' desired collection -> handle='{desired_handle}', ids={collection_ids}, titles={desired_titles}")
-                    except Exception:
-                        pass
-
-                    # Fetch current collections and compute diff
-                    current_collections = self.get_product_collections(product_id)
-                    current_manual = [
-                        c for c in current_collections if c and not (c.get('ruleSet'))
-                    ]
-                    current_manual_ids = set(c.get('id') for c in current_manual)
-                    # Log current manual collections
-                    try:
-                        logger.debug(
-                            f"Step 4: '{product_title}' current manual collections: "
-                            f"{[(c.get('title'), c.get('id')) for c in current_manual]}"
-                        )
-                    except Exception:
-                        pass
-                    desired_manual_ids = set(
-                        cid for cid in collection_ids if cid and not (self.collections_by_id.get(cid, {}).get('ruleSet'))
-                    )
-
-                    # Remove obsolete manual collections
-                    for remove_id in (current_manual_ids - desired_manual_ids):
-                        try:
-                            m_rm, v_rm = self.remove_product_from_collection_mutation(product_id, remove_id)
-                            resp_rm = self.shopify_client._make_request(m_rm, v_rm)
-                            rm_errors = (resp_rm.get('data') or {}).get('collectionRemoveProducts', {}).get('userErrors', [])
-                            if rm_errors:
-                                logger.debug(f"Step 4: Remove errors for '{product_title}': {rm_errors}")
-                            else:
-                                removed_title = (self.collections_by_id.get(remove_id, {}) or {}).get('title')
-                                logger.info(f"Step 4: Removed '{product_title}' from collection '{removed_title or remove_id}'")
-                        except Exception as e:
-                            logger.debug(f"Step 4: Error removing '{product_title}' from {remove_id}: {e}")
-
-                    # Add missing manual collections
-                    to_add_ids = (desired_manual_ids - current_manual_ids)
-                    for collection_id in to_add_ids:
-                        try:
-                            c_obj = self.collections_by_id.get(collection_id) or {}
-                            if c_obj.get('ruleSet'):
-                                logger.debug(f"Step 4: Skip smart collection for '{product_title}'")
-                                continue
-                            mutation, variables = self.assign_product_to_collections_mutation(product_id, [])
-                            variables['id'] = collection_id
-                            variables['productIds'] = [product_id]
-                            response = self.shopify_client._make_request(mutation, variables)
-
-                            if 'data' in response and 'collectionAddProducts' in response['data']:
-                                collection_data = response['data']['collectionAddProducts']
-                                collection_errors = collection_data.get('userErrors', [])
-                                if not collection_errors:
-                                    results['collection_assignments'] += 1
-                                    logger.info(f"Step 4: Assigned '{product_title}' to collection: {collection_data.get('collection', {}).get('title', 'Unknown')}")
-                                else:
-                                    logger.debug(f"Step 4: Collection assignment errors for '{product_title}': {collection_errors}")
-                            else:
-                                logger.debug(f"Step 4: Unexpected collection assignment response for '{product_title}': {response}")
-                        except Exception as e:
-                            logger.debug(f"Step 4: Error assigning '{product_title}' to collection {collection_id}: {e}")
-
-                    # Verify final state (manual collections) contains desired
-                    try:
-                        final_cols = self.get_product_collections(product_id)
-                        final_manual_titles = [c.get('title') for c in final_cols if c and not c.get('ruleSet')]
-                        logger.debug(f"Step 4: '{product_title}' final manual collections: {final_manual_titles}")
-                        if desired_titles and desired_titles[0] not in final_manual_titles:
-                            logger.warning(f"Step 4: '{product_title}' expected manual collection '{desired_titles[0]}' not present after assignment")
-                    except Exception:
-                        pass
-                except Exception as e:
-                    logger.debug(f"Step 4: Error processing product for collection assignment: {e}")
-
-        except Exception as e:
-            logger.warning(f"Step 4 failed: {e}")
 
         return results
 
@@ -1948,28 +2299,25 @@ class ShopifyProductLoader:
             logger.info("Step 2: Fetching existing Shopify data...")
             self.fetch_existing_data()
             
-            # Step 3: Process products and determine actions
-            logger.info("Step 3: Processing products and determining actions...")
+            # Step 3: Process products in single loop (create/update/skip with collection assignment)
+            logger.info("Step 3: Processing products in single loop...")
             process_summary = self.process_products(transformed_products)
-            
-            # Step 4: Execute operations
-            logger.info("Step 4: Executing operations...")
-            execution_summary = self.execute_operations()
             
             # Combine summaries
             total_summary = {
                 'transformation': transform_summary,
                 'processing': process_summary,
-                'execution': execution_summary,
+                'execution': process_summary,  # process_products now returns execution results
                 'timestamp': datetime.now().isoformat()
             }
             
             logger.info("Product loading pipeline completed!")
-            logger.info(f"Created: {execution_summary['created']} products")
-            logger.info(f"Updated: {execution_summary['updated']} products")
+            logger.info(f"Created: {process_summary['created']} products")
+            logger.info(f"Updated: {process_summary['updated']} products")
             logger.info(f"Skipped (no changes): {process_summary.get('skipped', 0)} products")
-            logger.info(f"Collection assignments: {execution_summary['collection_assignments']}")
-            logger.info(f"Errors: {len(execution_summary['errors'])}")
+            logger.info(f"Collection assignments: {process_summary['collection_assignments']}")
+            logger.info(f"Published: {process_summary.get('published', 0)} products")
+            logger.info(f"Errors: {len(process_summary['errors'])}")
             
             return total_summary
             
