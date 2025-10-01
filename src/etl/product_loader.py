@@ -44,11 +44,10 @@ class ShopifyProductLoader:
         self.products_to_create = []
         self.products_to_update = []
         self.collection_assignments = {}
-        self.created_product_ids = {}  # Map unique_code -> shopify_product_id
+        self.created_product_ids = {}  # Map SKU -> shopify_product_id
         self.existing_products_by_sku = {}
-        self.resolved_product_ids = {}  # Map unique_code -> product_id for created/updated products
+        self.resolved_product_ids = {}  # Map SKU -> product_id for created/updated products
         self.collections_by_id = {}  # Map collection_id -> collection data
-        self.unique_code_to_sku = {}  # Map unique_code -> SKU for fallback ID resolution
         self.processed_product_ids = set()  # Track product IDs processed in this run to avoid duplicates
         
         # Cache for location ID
@@ -88,22 +87,13 @@ class ShopifyProductLoader:
             collections_dict = {}
             collections_by_id = {}
             
-            # Index products by unique_code (from dedicated metafield fields or edges)
-            for product in products:
-                # Prefer direct metafield fields added to the query
-                direct_mf = (product.get('mf_unique_code') or {}).get('value') if isinstance(product.get('mf_unique_code'), dict) else None
-                unique_code = self._normalize_unique_code(direct_mf) or self._extract_unique_code_from_product(product)
-                if unique_code:
-                    products_dict[unique_code] = product
-                else:
-                    logger.debug(f"Product {product.get('title', 'Unknown')} has no unique_code")
-
-            # Index products by primary variant SKU as a safety fallback
-            sku_map = {}
+            # Index products by SKU only
             for product in products:
                 sku = self._extract_sku_from_product(product)
                 if sku:
-                    sku_map[sku] = product
+                    products_dict[sku] = product
+                else:
+                    logger.debug(f"Product {product.get('title', 'Unknown')} has no SKU")
             
             # Index collections by handle
             for collection in collections:
@@ -116,9 +106,9 @@ class ShopifyProductLoader:
             self.existing_products = products_dict
             self.existing_collections = collections_dict
             self.collections_by_id = collections_by_id
-            self.existing_products_by_sku = sku_map
+            self.existing_products_by_sku = products_dict  # Same as products_dict now
             
-            logger.info(f"Indexed {len(products_dict)} products with unique codes")
+            logger.info(f"Indexed {len(products_dict)} products by SKU")
             logger.info(f"Indexed {len(collections_dict)} collections")
             
             return products_dict, collections_dict
@@ -127,16 +117,6 @@ class ShopifyProductLoader:
             logger.error(f"Error fetching existing data: {e}")
             raise
 
-    def _normalize_unique_code(self, code: Optional[str]) -> Optional[str]:
-        """
-        Normalize unique codes for consistent comparisons (strip and uppercase).
-        """
-        if code is None:
-            return None
-        try:
-            return str(code).strip().upper()
-        except Exception:
-            return None
 
     def _normalize_text(self, text: str) -> str:
         """
@@ -221,37 +201,29 @@ class ShopifyProductLoader:
         logger.debug(f"No suitable collection match found for '{query_handle}' (best_score={best_score:.2f})")
         return None
     
-    def _extract_unique_code_from_product(self, product: Dict[str, Any]) -> Optional[str]:
-        """
-        Extract unique_code from product metafields.
-        
-        Args:
-            product: Shopify product data
-            
-        Returns:
-            Unique product code (CodigoXbz) or None
-        """
-        try:
-            metafields = product.get('metafields', {}).get('edges', [])
-            for edge in metafields:
-                metafield = edge['node']
-                if (metafield.get('namespace') == 'product' and 
-                    metafield.get('key') == 'unique_code'):
-                    return self._normalize_unique_code(metafield.get('value'))
-            return None
-        except Exception as e:
-            logger.debug(f"Error extracting unique code: {e}")
-            return None
 
     def _extract_sku_from_product(self, product: Dict[str, Any]) -> Optional[str]:
+        """
+        Extract SKU from a Shopify product (GraphQL node structure).
+        """
         try:
-            edges = product.get('variants', {}).get('edges', [])
-            if not edges:
-                return None
-            node = edges[0].get('node', {})
-            sku = node.get('sku')
-            return str(sku).strip().upper() if sku else None
-        except Exception:
+            variants = product.get('variants', {})
+            
+            # Handle the GraphQL structure: variants -> edges -> node -> sku
+            if isinstance(variants, dict) and 'edges' in variants:
+                edges = variants.get('edges', [])
+                if edges and len(edges) > 0:
+                    node = edges[0].get('node', {})
+                    sku = node.get('sku')
+                    if sku:
+                        result = str(sku).strip().upper()
+                        logger.debug(f"Extracted SKU from Shopify product '{product.get('title', 'Unknown')}': {result}")
+                        return result
+            
+            logger.warning(f"Could not extract SKU from product '{product.get('title', 'Unknown')}' - variants structure: {type(variants)}")
+            return None
+        except Exception as e:
+            logger.error(f"Error extracting SKU from product: {e}")
             return None
 
     def _extract_sku_from_transformed(self, product: Dict[str, Any]) -> Optional[str]:
@@ -298,12 +270,11 @@ class ShopifyProductLoader:
                 differences.append(f"description: content differs")
             
             # 2b. Compare PICTURE URL (featured image)
-            xbz_featured_image = xbz_product.get('featuredImage') or {}
-            shopify_featured_image = shopify_product.get('featuredImage') or {}
-            xbz_image_url = xbz_featured_image.get('originalSource', '').strip()
-            shopify_image_url = shopify_featured_image.get('originalSource', '').strip()
-            if xbz_image_url != shopify_image_url:
-                differences.append(f"image: '{shopify_image_url}' → '{xbz_image_url}'")
+            # Note: Skip image URL comparison because Shopify transforms URLs to their CDN
+            # Images are handled separately during create/update if needed
+            # xbz_featured_image = xbz_product.get('featuredImage') or {}
+            # shopify_featured_image = shopify_product.get('featuredImage') or {}
+            # Image comparison skipped - Shopify uses CDN URLs that differ from source
             
             # 3. Compare VENDOR (Shopify display vendor should be WeMadan)
             xbz_vendor = "WeMadan"
@@ -336,11 +307,14 @@ class ShopifyProductLoader:
                 differences.append(f"tags: {shopify_tags_set} → {xbz_tags_set}")
             
             # 6. Compare COLLECTIONS
+            # Get XBZ desired collections
             xbz_collections = set(xbz_product.get('processing_metadata', {}).get('collection_handles', []))
-            # Note: We'll need to get current collections from Shopify product - for now assume they might differ
-            # This is complex to compare accurately, so we'll note if XBZ has collection assignments
-            if xbz_collections:
-                differences.append(f"collections: need to check assignment to {xbz_collections}")
+            
+            # Get current Shopify collections (from product data if available)
+            # Note: We don't fetch collections in the product query for performance,
+            # so we can't accurately compare here. Collection assignment will be
+            # handled separately during update process.
+            # Skip collection comparison to avoid false positives
             
             # Get variant data for price, weight, inventory comparison
             xbz_variant = xbz_product.get('variants', [{}])[0] if xbz_product.get('variants') else {}
@@ -363,7 +337,17 @@ class ShopifyProductLoader:
                 
                 # 9. Compare WEIGHT
                 xbz_weight = float(xbz_variant.get('weight', 0))
-                shopify_weight = float(shopify_variant.get('weight', 0))
+                
+                # Extract weight from Shopify's inventoryItem.measurement.weight structure
+                shopify_weight = 0.0
+                inventory_item = shopify_variant.get('inventoryItem', {})
+                if inventory_item:
+                    measurement = inventory_item.get('measurement', {})
+                    if measurement:
+                        weight_data = measurement.get('weight', {})
+                        if weight_data and weight_data.get('value') is not None:
+                            shopify_weight = float(weight_data.get('value', 0))
+                
                 if abs(xbz_weight - shopify_weight) > 0.01:  # Allow small floating point differences
                     differences.append(f"weight: {shopify_weight}g → {xbz_weight}g")
                 
@@ -1036,7 +1020,7 @@ class ShopifyProductLoader:
                         logger.info(f"Resolved collection '{raw_handle}' -> '{resolved_handle}' → {strict_id}")
                     continue
 
-            logger.warning(f"Collection not found for handle '{raw_handle}' (resolved: '{resolved_handle}')")
+                logger.warning(f"Collection not found for handle '{raw_handle}' (resolved: '{resolved_handle}')")
 
         return collection_ids
 
@@ -1310,21 +1294,20 @@ class ShopifyProductLoader:
         progress_logger.info(f"🚀 Starting product processing... ({total_products} products)")
         progress_logger.info("📁 Detailed logs: logs/etl-*.log")
         progress_logger.info("")
-
+        
         for product in transformed_products:
-            unique_code = self._normalize_unique_code(product.get('unique_code'))
+            transformed_sku = self._extract_sku_from_transformed(product)
             
-            if not unique_code:
-                logger.warning(f"Product {product.get('title')} has no unique_code, skipping")
+            if not transformed_sku:
+                logger.warning(f"Product {product.get('title')} has no SKU, skipping")
                 continue
             
             product_title = product.get('title', 'Unknown')
-            transformed_sku = self._extract_sku_from_transformed(product)
             
-            # Check if product exists in Shopify based on unique_code or SKU fallback
-            if unique_code in self.existing_products or (transformed_sku in self.existing_products_by_sku):
+            # Check if product exists in Shopify based on SKU
+            if transformed_sku in self.existing_products:
                 # Product exists, compare and update if needed
-                shopify_product = self.existing_products.get(unique_code) or self.existing_products_by_sku.get(transformed_sku)
+                shopify_product = self.existing_products.get(transformed_sku)
                 needs_update = self.compare_products(product, shopify_product)
                 
                 if needs_update:
@@ -1344,11 +1327,11 @@ class ShopifyProductLoader:
                         results['errors'].append(str(e))
                 else:
                     results['skipped'] += 1
-                    logger.debug(f"⏭️ Product {product_title} (code: {unique_code}) is up to date, no changes needed")
+                    logger.debug(f"⏭️ Product {product_title} (SKU: {transformed_sku}) is up to date, no changes needed")
             else:
                 # Prevent duplicate creations within the same batch
-                if unique_code in seen_codes:
-                    logger.warning(f"Duplicate unique_code '{unique_code}' detected in input batch - skipping subsequent occurrence")
+                if transformed_sku in seen_codes:
+                    logger.warning(f"Duplicate SKU '{transformed_sku}' detected in input batch - skipping subsequent occurrence")
                     continue
                 
                 # Product doesn't exist, create it
@@ -1367,7 +1350,7 @@ class ShopifyProductLoader:
                     logger.error(f"Error creating product {product_title}: {e}")
                     results['errors'].append(str(e))
                 
-                seen_codes.add(unique_code)
+                seen_codes.add(transformed_sku)
             
             # Progress display - show every 100 products or every 30 seconds
             current_time = time.time()
@@ -1466,10 +1449,10 @@ class ShopifyProductLoader:
                     logger.debug(f"Step 1 - Created product: {title}")
                     
                     # Store product ID for collection assignment
-                    unique_code = self._normalize_unique_code(product.get('unique_code', ''))
-                    if unique_code:
-                        self.created_product_ids[unique_code] = product_id
-                        self.resolved_product_ids[unique_code] = product_id
+                    sku = self._extract_sku_from_transformed(product)
+                    if sku:
+                        self.created_product_ids[sku] = product_id
+                        self.resolved_product_ids[sku] = product_id
                     self.processed_product_ids.add(product_id)
 
                     # Step 2: Update variant with pricing and inventory
@@ -1515,9 +1498,9 @@ class ShopifyProductLoader:
 
                     # Step 3: Attach image if available
                     featured_image = product.get('featuredImage') or {}
-                    if featured_image.get('originalSource'):
+                    if featured_image.get('url'):
                         try:
-                            image_url = featured_image['originalSource']
+                            image_url = featured_image['url']
                             mutation, variables = self.attach_product_image_mutation(product_id, image_url)
                             response = self.shopify_client._make_request(mutation, variables)
                             img_errors = response.get('data', {}).get('productCreateMedia', {}).get('userErrors', [])
@@ -1540,7 +1523,7 @@ class ShopifyProductLoader:
                         result['errors'].append(f"Publishing error: {str(e)}")
 
                     # Step 5: Collection assignment
-                    if unique_code:
+                    if sku:
                         collection_handles = product.get('processing_metadata', {}).get('collection_handles', [])
                         if not collection_handles:
                             collection_handles = ['diversos']
@@ -1578,7 +1561,7 @@ class ShopifyProductLoader:
                                             logger.error(f"Error assigning product to collection {collection_id}: {e}")
                                             result['errors'].append(f"Collection assignment error: {str(e)}")
                             except Exception as e:
-                                logger.error(f"Error processing collection assignments for {unique_code}: {e}")
+                                logger.error(f"Error processing collection assignments for {sku}: {e}")
                                 result['errors'].append(f"Collection processing error: {str(e)}")
 
                     result['success'] = True
@@ -1618,7 +1601,7 @@ class ShopifyProductLoader:
         try:
             product_title = product.get('title', 'Unknown')
             product_id = shopify_product['id']
-            unique_code = self._normalize_unique_code(product.get('unique_code', ''))
+            sku = self._extract_sku_from_transformed(product)
 
             # Step 1: Update product-level fields
             product_updates = {
@@ -1639,8 +1622,9 @@ class ShopifyProductLoader:
                     logger.info(f"  ✓ Updated product fields for: {product_title}")
                     
                     # Store product ID for collection assignment
-                    if unique_code:
-                        self.resolved_product_ids[unique_code] = product_id
+                    sku = self._extract_sku_from_transformed(product)
+                    if sku:
+                        self.resolved_product_ids[sku] = product_id
                     self.processed_product_ids.add(product_id)
 
                     # Step 2: Update variant fields
@@ -1692,8 +1676,8 @@ class ShopifyProductLoader:
                     # Step 4: Update image if different
                     xbz_featured_image = product.get('featuredImage') or {}
                     shopify_featured_image = shopify_product.get('featuredImage') or {}
-                    xbz_image_url = xbz_featured_image.get('originalSource', '').strip()
-                    shopify_image_url = shopify_featured_image.get('originalSource', '').strip()
+                    xbz_image_url = xbz_featured_image.get('url', '').strip()
+                    shopify_image_url = shopify_featured_image.get('url', '').strip()
                     if xbz_image_url and xbz_image_url != shopify_image_url:
                         try:
                             mutation, variables = self.attach_product_image_mutation(product_id, xbz_image_url)
@@ -1709,7 +1693,7 @@ class ShopifyProductLoader:
                             result['errors'].append(f"Image update error: {str(e)}")
 
                     # Step 5: Collection assignment
-                    if unique_code:
+                    if sku:
                         collection_handles = product.get('processing_metadata', {}).get('collection_handles', [])
                         if not collection_handles:
                             collection_handles = ['diversos']
@@ -1760,7 +1744,7 @@ class ShopifyProductLoader:
                                             logger.error(f"Error assigning product to collection {collection_id}: {e}")
                                             result['errors'].append(f"Collection assignment error: {str(e)}")
                             except Exception as e:
-                                logger.error(f"Error processing collection assignments for {unique_code}: {e}")
+                                logger.error(f"Error processing collection assignments for {sku}: {e}")
                                 result['errors'].append(f"Collection processing error: {str(e)}")
 
                     result['success'] = True
@@ -1820,10 +1804,10 @@ class ShopifyProductLoader:
                         logger.debug(f"Step 1 - Created product: {title}")
                         
                         # Store product ID for collection assignment
-                        unique_code = self._normalize_unique_code(product.get('unique_code', ''))
-                        if unique_code:
-                            self.created_product_ids[unique_code] = product_id
-                            self.resolved_product_ids[unique_code] = product_id
+                        sku = self._extract_sku_from_transformed(product)
+                        if sku:
+                            self.created_product_ids[sku] = product_id
+                            self.resolved_product_ids[sku] = product_id
                         # Track processed product id
                         self.processed_product_ids.add(product_id)
 
@@ -1896,9 +1880,9 @@ class ShopifyProductLoader:
                             image_url = product["processing_metadata"]["original_urls"]["image_link"]
                             logger.info(f"Step 2c - Found image in processing_metadata.original_urls: {image_url}")
                         
-                        # Method 3: In featuredImage.originalSource
-                        elif product.get("featuredImage", {}).get("originalSource"):
-                            image_url = product["featuredImage"]["originalSource"]
+                        # Method 3: In featuredImage.url
+                        elif product.get("featuredImage", {}).get("url"):
+                            image_url = product["featuredImage"]["url"]
                             logger.info(f"Step 2c - Found image in featuredImage: {image_url}")
                         
                         # Method 4: In media array
@@ -1944,16 +1928,8 @@ class ShopifyProductLoader:
                         else:
                             logger.info(f"Step 2c - No image URL available for: {title}")
 
-                        # Step 2d: Create metafields for unique_code and vendor (with retry)
-                        normalized_code = self._normalize_unique_code(unique_code) or (unique_code or "")
+                        # Step 2d: Create metafields for vendor (with retry)
                         metafields_to_create = [
-                            {
-                                "ownerId": product_id,
-                                "namespace": "product",
-                                "key": "unique_code", 
-                                "value": normalized_code,
-                                "type": "single_line_text_field"
-                            },
                             {
                                 "ownerId": product_id,
                                 "namespace": "product",
@@ -2122,39 +2098,34 @@ class ShopifyProductLoader:
         logger.info(f"Step 3: Collection assignment check - Found {len(self.collection_assignments)} products with collection assignments")
         if self.collection_assignments:
             logger.info(f"Step 3: Assigning products to collections... ({len(self.collection_assignments)} products with assignments)")
-            for unique_code, collection_handles in self.collection_assignments.items():
-                logger.info(f"Processing collection assignment for product code '{unique_code}': {collection_handles}")
+            for sku, collection_handles in self.collection_assignments.items():
+                logger.info(f"Processing collection assignment for product SKU '{sku}': {collection_handles}")
                 
                 # Debug: Check if this is a created or updated product
-                if unique_code in self.created_product_ids:
-                    logger.debug(f"Product '{unique_code}' was created in this run")
-                elif unique_code in self.existing_products:
-                    logger.debug(f"Product '{unique_code}' was updated in this run")
+                if sku in self.created_product_ids:
+                    logger.debug(f"Product '{sku}' was created in this run")
+                elif sku in self.existing_products:
+                    logger.debug(f"Product '{sku}' was updated in this run")
                 else:
-                    logger.warning(f"Product '{unique_code}' not found in created or existing products")
+                    logger.warning(f"Product '{sku}' not found in created or existing products")
                 try:
                     # Find the created/updated product ID
                     product_id = None
                     
                     # Check if this is a newly created product
-                    if unique_code in self.created_product_ids:
-                        product_id = self.created_product_ids[unique_code]
+                    if sku in self.created_product_ids:
+                        product_id = self.created_product_ids[sku]
                         logger.debug(f"Found newly created product for collection assignment: {product_id}")
                     
                     # Check if this is an existing product (for updates)
-                    elif unique_code in self.existing_products:
-                        product_id = self.existing_products[unique_code]['id']
+                    elif sku in self.existing_products:
+                        product_id = self.existing_products[sku]['id']
                         logger.debug(f"Found existing product for collection assignment: {product_id}")
                     
-                    # Fallback via SKU map (for cases matched by SKU)
+                    # No fallback needed since we're using SKU directly
                     if not product_id:
-                        try:
-                            sku = self.unique_code_to_sku.get(unique_code)
-                            if sku and sku in self.existing_products_by_sku:
-                                product_id = self.existing_products_by_sku[sku]['id']
-                                logger.debug(f"Resolved product via SKU fallback for collection assignment: {sku} -> {product_id}")
-                        except Exception:
-                            pass
+                        logger.warning(f"No product ID found for SKU '{sku}' - skipping collection assignment")
+                        continue
                     
                     if product_id:
                         # Get valid collection IDs
@@ -2163,16 +2134,16 @@ class ShopifyProductLoader:
                         if collection_ids:
                             # For newly created products, skip the current collections check
                             # For existing products, check current collections to avoid duplicates
-                            is_newly_created = unique_code in self.created_product_ids
+                            is_newly_created = sku in self.created_product_ids
                             
                             if is_newly_created:
-                                logger.debug(f"Product '{unique_code}' is newly created - skipping current collections check")
+                                logger.debug(f"Product '{sku}' is newly created - skipping current collections check")
                                 current_manual_ids = set()
                             else:
                                 # Get current collections for this product to avoid duplicates
                                 current_collections = self.get_product_collections(product_id)
                                 current_manual_ids = {c['id'] for c in current_collections if not c.get('ruleSet')}
-                                logger.debug(f"Product '{unique_code}' current manual collections: {[c.get('title', 'Unknown') for c in current_collections if not c.get('ruleSet')]}")
+                                logger.debug(f"Product '{sku}' current manual collections: {[c.get('title', 'Unknown') for c in current_collections if not c.get('ruleSet')]}")
                             
                             # Assign product to each collection (only if not already there)
                             for collection_id in collection_ids:
@@ -2221,7 +2192,7 @@ class ShopifyProductLoader:
                                         continue
                                     
                                     # For newly created products, skip the current collections check
-                                    is_newly_created = unique_code in self.created_product_ids
+                                    is_newly_created = sku in self.created_product_ids
                                     
                                     if not is_newly_created:
                                         # Check if already in fallback collection (only for existing products)
@@ -2251,10 +2222,10 @@ class ShopifyProductLoader:
                             else:
                                 logger.warning(f"No valid collections found for handles: {collection_handles}")
                     else:
-                        logger.warning(f"Could not find product ID for unique_code: {unique_code}")
+                        logger.warning(f"Could not find product ID for SKU: {sku}")
                         
                 except Exception as e:
-                    logger.error(f"Error processing collection assignments for {unique_code}: {e}")
+                    logger.error(f"Error processing collection assignments for {sku}: {e}")
                     results['errors'].append(f"Collection processing error: {str(e)}")
         else:
             logger.warning("Step 3: No collection assignments found - products may not be getting assigned to collections")

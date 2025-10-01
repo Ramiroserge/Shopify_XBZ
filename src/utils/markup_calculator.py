@@ -107,32 +107,6 @@ class MarkupCalculator:
             'KIT': ['kit', 'set', 'conjunto'],
         }
     
-    def calculate_markup_by_collection(self, collection_handle: str) -> Tuple[float, str]:
-        """
-        Calculate markup for a product based on its collection assignment.
-        
-        Args:
-            collection_handle: The collection handle the product is assigned to
-            
-        Returns:
-            Tuple of (markup_value, matched_collection)
-        """
-        if not collection_handle:
-            logger.debug(f"No collection provided -> using default markup {self.default_markup}")
-            return self.default_markup, "Default"
-        
-        # Normalize the collection handle to match our internal mapping format
-        cleaned_collection = self._normalize_handle(collection_handle)
-        
-        # Check if collection exists in our markup map
-        if cleaned_collection in self.collection_markup_map:
-            markup = self.collection_markup_map[cleaned_collection]
-            logger.debug(f"Collection markup found: {cleaned_collection} -> {markup}")
-            return markup, cleaned_collection
-        
-        # If collection not found, use default
-        logger.debug(f"Collection '{cleaned_collection}' not in markup map -> using default markup {self.default_markup}")
-        return self.default_markup, "Default"
     
     def calculate_markup(self, product_type: str, name: str, description: str = "") -> Tuple[float, str]:
         """
@@ -281,28 +255,6 @@ class MarkupCalculator:
         
         return round(final_price, 2)
     
-    def get_markup_info_by_collection(self, collection_handle: str) -> Dict[str, Any]:
-        """
-        Get complete markup information based on collection assignment.
-        
-        Args:
-            collection_handle: The collection handle the product is assigned to
-            
-        Returns:
-            Dictionary with markup information
-        """
-        markup, matched_collection = self.calculate_markup_by_collection(collection_handle)
-        
-        return {
-            'markup_value': markup,
-            'matched_type': matched_collection,  # Keep field name for compatibility
-            'matched_collection': matched_collection,
-            'is_default': matched_collection == "Default",
-            'original_collection': collection_handle,
-            'base_quantity': 1,
-            'volume_discount_percentage': 0.0,
-            'has_volume_discount': False
-        }
     
     def get_markup_info(self, product_type: str, name: str = "", description: str = "", quantity: int = 1) -> Dict[str, Any]:
         """
@@ -439,91 +391,3 @@ class MarkupCalculator:
                         return type_name
         
         return None
-    
-    
-    def get_all_collections(self) -> Dict[str, float]:
-        """
-        Get all available collections and their markup values.
-        
-        Returns:
-            Dictionary of collection_handle -> markup mappings
-        """
-        return self.collection_markup_map.copy()
-    
-    def get_all_types(self) -> Dict[str, float]:
-        """
-        Get all available product types and their markup values (legacy method).
-        Now returns collection mappings converted to type format.
-        
-        Returns:
-            Dictionary of type -> markup mappings
-        """
-        # Convert collection markups to type format for backward compatibility
-        type_markups = {}
-        for product_type, collection in self.type_to_collection_map.items():
-            markup = self.collection_markup_map.get(collection, self.default_markup)
-            type_markups[product_type] = markup
-        return type_markups
-    
-    def add_custom_collection(self, collection_handle: str, markup: float) -> None:
-        """
-        Add a custom collection with its markup value.
-        
-        Args:
-            collection_handle: Handle of the collection
-            markup: Markup multiplier
-        """
-        self.collection_markup_map[collection_handle] = markup
-        logger.info(f"Added custom collection '{collection_handle}' with markup {markup}")
-    
-    def update_collection_markup(self, collection_handle: str, new_markup: float) -> bool:
-        """
-        Update markup for an existing collection.
-        
-        Args:
-            collection_handle: Handle of the collection
-            new_markup: New markup multiplier
-            
-        Returns:
-            True if updated, False if collection not found
-        """
-        if collection_handle in self.collection_markup_map:
-            old_markup = self.collection_markup_map[collection_handle]
-            self.collection_markup_map[collection_handle] = new_markup
-            logger.info(f"Updated collection '{collection_handle}' markup from {old_markup} to {new_markup}")
-            return True
-        else:
-            logger.warning(f"Collection '{collection_handle}' not found for update")
-            return False
-    
-    def add_custom_type(self, type_name: str, markup: float) -> None:
-        """
-        Add a custom product type with its markup value (legacy method).
-        
-        Args:
-            type_name: Name of the product type
-            markup: Markup multiplier
-        """
-        # Add to type->collection mapping with a neutral default to trigger default markup
-        self.type_to_collection_map[type_name] = 'default'
-        logger.info(f"Added custom type '{type_name}' mapped to default markup")
-    
-    def update_markup(self, type_name: str, new_markup: float) -> bool:
-        """
-        Update markup for an existing product type (legacy method).
-        
-        Args:
-            type_name: Name of the product type
-            new_markup: New markup multiplier
-            
-        Returns:
-            True if updated, False if type not found
-        """
-        if type_name in self.type_to_collection_map:
-            collection = self.type_to_collection_map[type_name]
-            return self.update_collection_markup(collection, new_markup)
-        else:
-            logger.warning(f"Type '{type_name}' not found for update")
-            return False
-
-

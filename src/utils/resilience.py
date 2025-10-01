@@ -8,7 +8,7 @@ to temporary failures, network issues, and other transient errors.
 import time
 import logging
 import functools
-from typing import Callable, Any, Dict, List, Type, Union
+from typing import Callable, Any, Dict
 from tenacity import (
     retry,
     stop_after_attempt,
@@ -337,83 +337,3 @@ def resilient_operation(
         
         return wrapper
     return decorator
-
-
-def create_circuit_breaker(
-    failure_threshold: int = 5,
-    recovery_timeout: int = 60,
-    expected_exception: Type[Exception] = Exception
-):
-    """
-    Simple circuit breaker pattern implementation.
-    
-    Args:
-        failure_threshold: Number of failures before circuit opens
-        recovery_timeout: Time to wait before trying to close circuit
-        expected_exception: Exception type that triggers the circuit
-        
-    Returns:
-        Circuit breaker decorator
-    """
-    
-    class CircuitBreaker:
-        def __init__(self):
-            self.failure_count = 0
-            self.last_failure_time = None
-            self.state = 'CLOSED'  # CLOSED, OPEN, HALF_OPEN
-        
-        def call(self, func, *args, **kwargs):
-            if self.state == 'OPEN':
-                if time.time() - self.last_failure_time > recovery_timeout:
-                    self.state = 'HALF_OPEN'
-                    logger.info(f"Circuit breaker for {func.__name__} moving to HALF_OPEN")
-                else:
-                    raise APIError(f"Circuit breaker OPEN for {func.__name__}")
-            
-            try:
-                result = func(*args, **kwargs)
-                
-                if self.state == 'HALF_OPEN':
-                    self.state = 'CLOSED'
-                    self.failure_count = 0
-                    logger.info(f"Circuit breaker for {func.__name__} CLOSED")
-                
-                return result
-                
-            except expected_exception as e:
-                self.failure_count += 1
-                self.last_failure_time = time.time()
-                
-                if self.failure_count >= failure_threshold:
-                    self.state = 'OPEN'
-                    logger.warning(f"Circuit breaker for {func.__name__} OPENED after {self.failure_count} failures")
-                
-                raise
-    
-    circuit_breaker = CircuitBreaker()
-    
-    def decorator(func):
-        @functools.wraps(func)
-        def wrapper(*args, **kwargs):
-            return circuit_breaker.call(func, *args, **kwargs)
-        return wrapper
-    
-    return decorator
-
-
-# Example usage and testing functions
-if __name__ == "__main__":
-    # Test the robust requests session
-    session = robust_requests_session()
-    
-    @resilient_operation("test_api_call", max_attempts=3)
-    def test_api_call():
-        # This would be replaced with actual API call
-        response = session.get("https://httpbin.org/status/500")
-        return safe_json_response(response)
-    
-    try:
-        result = test_api_call()
-        print("API call succeeded:", result)
-    except Exception as e:
-        print("API call failed:", e)

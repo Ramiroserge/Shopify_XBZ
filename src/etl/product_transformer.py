@@ -1163,7 +1163,7 @@ class ProductTransformer:
                 
                 # Image
                 'media': [{'originalSource': image_url}] if image_url else [],
-                'featuredImage': {'originalSource': image_url} if image_url else None,
+                'featuredImage': {'url': image_url} if image_url else None,
                 
                 # Price (in variant)
                 'variants': [{

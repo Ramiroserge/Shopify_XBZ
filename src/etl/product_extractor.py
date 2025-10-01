@@ -6,13 +6,12 @@ This module extracts products from XBZ API and saves them to CSV format.
 
 import os
 import shutil
-import csv
 import pandas as pd
 from typing import List, Dict, Optional
 from dotenv import load_dotenv
 import sys
 from pathlib import Path
-from datetime import datetime
+from datetime import datetime, timezone, timedelta
 
 # Add src to path to import modules
 sys.path.append(str(Path(__file__).parent.parent))
@@ -23,14 +22,13 @@ from utils.google_drive import GoogleDriveUploader
 class ProductExtractor:
     """Extracts products from XBZ API and saves to CSV."""
     
-    def __init__(self, upload_to_gdrive: bool = True, gdrive_folder: str = "XBZ Products"):
+    def __init__(self, upload_to_gdrive: bool = True):
         """Initialize the extractor with credentials from .env file."""
         load_dotenv()
         
         self.api_token = os.getenv('XBZ_API_TOKEN')
         self.cnpj = os.getenv('XBZ_CNPJ')
         self.upload_to_gdrive = upload_to_gdrive
-        self.gdrive_folder = gdrive_folder
         
         if not self.api_token or not self.cnpj:
             raise ValueError("XBZ_API_TOKEN and XBZ_CNPJ must be set in .env file")
@@ -43,8 +41,6 @@ class ProductExtractor:
     
     def generate_timestamped_filename(self, base_name: str = "products", extension: str = "csv") -> str:
         """Generate a timestamped filename in the format: base_name-YYYY-MM-DD_HH-MM-SS.extension (Windows-safe)"""
-        from datetime import timezone, timedelta
-        
         # Create UTC-3 timezone (3 hours behind UTC)
         utc_minus_3 = timezone(timedelta(hours=-3))
         

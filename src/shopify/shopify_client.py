@@ -10,13 +10,11 @@ import requests
 import json
 import time
 from typing import Dict, List, Optional, Any
-from datetime import datetime
 import logging
 from dotenv import load_dotenv
 from utils.resilience import (
     resilient_operation,
     robust_requests_session,
-    safe_json_response,
     APIError,
     RateLimitError
 )
@@ -259,9 +257,9 @@ class ShopifyGraphQLClient:
             logger.error(f"Connection test failed: {e}")
             return False
     
-    def get_products(self, first: int = 50, after: str = None) -> Dict[str, Any]:
+    def _get_products(self, first: int = 50, after: str = None) -> Dict[str, Any]:
         """
-        Get products from Shopify.
+        Internal method to get products from Shopify with pagination.
         
         Args:
             first: Number of products to fetch (max 250)
@@ -279,12 +277,13 @@ class ShopifyGraphQLClient:
                         title
                         handle
                         status
+                        vendor
+                        descriptionHtml
                         productType
                         tags
                         createdAt
                         updatedAt
                         featuredImage { url }
-                        mf_unique_code: metafield(namespace: "product", key: "unique_code") { value }
                         mf_vendor: metafield(namespace: "product", key: "vendor") { value }
                         variants(first: 1) {
                             edges {
@@ -294,6 +293,15 @@ class ShopifyGraphQLClient:
                                     barcode
                                     price
                                     inventoryQuantity
+                                    inventoryItem {
+                                        id
+                                        measurement {
+                                            weight {
+                                                unit
+                                                value
+                                            }
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -340,7 +348,7 @@ class ShopifyGraphQLClient:
         
         while has_next_page:
             try:
-                data = self.get_products(first=250, after=after)
+                data = self._get_products(first=250, after=after)
                 
                 if 'products' in data:
                     products = data['products']
@@ -369,9 +377,9 @@ class ShopifyGraphQLClient:
         logger.info(f"Total products fetched: {len(all_products)}")
         return all_products
     
-    def get_collections(self, first: int = 50, after: str = None) -> Dict[str, Any]:
+    def _get_collections(self, first: int = 50, after: str = None) -> Dict[str, Any]:
         """
-        Get collections from Shopify.
+        Internal method to get collections from Shopify with pagination.
         
         Args:
             first: Number of collections to fetch (max 250)
@@ -432,7 +440,7 @@ class ShopifyGraphQLClient:
         
         while has_next_page:
             try:
-                data = self.get_collections(first=250, after=after)
+                data = self._get_collections(first=250, after=after)
                 
                 if 'collections' in data:
                     collections = data['collections']
@@ -461,133 +469,8 @@ class ShopifyGraphQLClient:
         logger.info(f"Total collections fetched: {len(all_collections)}")
         return all_collections
     
-    def get_product_by_handle(self, handle: str) -> Optional[Dict[str, Any]]:
-        """
-        Get a specific product by handle.
-        
-        Args:
-            handle: Product handle
-            
-        Returns:
-            Product data or None if not found
-        """
-        query = """
-        query getProductByHandle($handle: String!) {
-            productByHandle(handle: $handle) {
-                id
-                title
-                handle
-                status
-                productType
-                tags
-                createdAt
-                updatedAt
-                variants(first: 1) {
-                    edges {
-                        node {
-                            id
-                            sku
-                            barcode
-                            price
-                            inventoryQuantity
-                        }
-                    }
-                }
-                metafields(first: 10) {
-                    edges {
-                        node {
-                            namespace
-                            key
-                            value
-                        }
-                    }
-                }
-            }
-        }
-        """
-        
-        try:
-            data = self._make_request(query, {'handle': handle})
-            return data.get('productByHandle')
-        except Exception as e:
-            logger.error(f"Error fetching product by handle '{handle}': {e}")
-            return None
     
-    def get_product_by_id(self, product_id: str) -> Optional[Dict[str, Any]]:
-        """
-        Get a specific product by ID.
-        
-        Args:
-            product_id: Product ID (gid://shopify/Product/...)
-            
-        Returns:
-            Product data or None if not found
-        """
-        query = """
-        query getProductById($id: ID!) {
-            product(id: $id) {
-                id
-                title
-                handle
-                status
-                productType
-                tags
-                createdAt
-                updatedAt
-                variants(first: 1) {
-                    edges {
-                        node {
-                            id
-                            sku
-                            barcode
-                            price
-                            inventoryQuantity
-                        }
-                    }
-                }
-                metafields(first: 10) {
-                    edges {
-                        node {
-                            namespace
-                            key
-                            value
-                        }
-                    }
-                }
-            }
-        }
-        """
-        
-        try:
-            data = self._make_request(query, {'id': product_id})
-            return data.get('product')
-        except Exception as e:
-            logger.error(f"Error fetching product by ID '{product_id}': {e}")
-            return None
     
-    def get_product_meta_by_id(self, product_id: str) -> Optional[Dict[str, Any]]:
-        """
-        Fetch minimal product info by ID, including key metafields and first variant SKU.
-        """
-        query = """
-        query getProductById($id: ID!) {
-            product(id: $id) {
-                id
-                title
-                mf_unique_code: metafield(namespace: "product", key: "unique_code") { value }
-                mf_vendor: metafield(namespace: "product", key: "vendor") { value }
-                variants(first: 1) {
-                    edges { node { id sku } }
-                }
-            }
-        }
-        """
-        try:
-            data = self._make_request(query, {'id': product_id})
-            return data.get('product')
-        except Exception as e:
-            logger.error(f"Error fetching product meta by ID '{product_id}': {e}")
-            return None
     
     def get_collection_by_handle(self, handle: str) -> Optional[Dict[str, Any]]:
         """
@@ -618,45 +501,6 @@ class ShopifyGraphQLClient:
         except Exception as e:
             logger.error(f"Error fetching collection by handle '{handle}': {e}")
             return None
-    
-    
-    def get_cost_info(self, response: Dict[str, Any]) -> Dict[str, Any]:
-        """
-        Extract cost and throttle information from a GraphQL response.
-        
-        Args:
-            response: GraphQL response with extensions
-            
-        Returns:
-            Cost and throttle information
-        """
-        extensions = response.get('extensions', {})
-        cost_info = extensions.get('cost', {})
-        throttle_info = cost_info.get('throttleStatus', {})
-        
-        return {
-            'requested_query_cost': cost_info.get('requestedQueryCost'),
-            'actual_query_cost': cost_info.get('actualQueryCost'),
-            'throttle_status': {
-                'maximum_available': throttle_info.get('maximumAvailable'),
-                'currently_available': throttle_info.get('currentlyAvailable'),
-                'restore_rate': throttle_info.get('restoreRate')
-            }
-        }
-    
-    def get_rate_limit_info(self) -> Dict[str, Any]:
-        """
-        Get current rate limit information.
-        
-        Returns:
-            Rate limit information
-        """
-        return {
-            'remaining': self.rate_limit_remaining,
-            'reset_time': self.rate_limit_reset_time,
-            'api_url': self.api_url,
-            'shop_domain': self.shop_domain
-        }
 
 
 # Example usage
@@ -669,10 +513,6 @@ if __name__ == "__main__":
         if client.test_connection():
             print("✅ Successfully connected to Shopify!")
             
-            # Get rate limit info
-            rate_info = client.get_rate_limit_info()
-            print(f"Rate limit remaining: {rate_info['remaining']}")
-            
             # Test fetching collections
             collections = client.get_all_collections()
             print(f"Found {len(collections)} collections:")
@@ -680,13 +520,10 @@ if __name__ == "__main__":
                 print(f"  - {collection['title']} ({collection['handle']})")
             
             # Test fetching products (first 10)
-            products_data = client.get_products(first=10)
-            if 'products' in products_data:
-                products = products_data['products']['edges']
-                print(f"\nFound {len(products)} products (showing first 10):")
-                for edge in products[:3]:  # Show first 3
-                    product = edge['node']
-                    print(f"  - {product['title']} ({product['handle']})")
+            products = client.get_all_products()
+            print(f"\nFound {len(products)} total products (showing first 3):")
+            for product in products[:3]:  # Show first 3
+                print(f"  - {product['title']} ({product['handle']})")
             
         else:
             print("❌ Failed to connect to Shopify")

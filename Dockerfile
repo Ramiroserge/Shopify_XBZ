@@ -72,5 +72,4 @@ HEALTHCHECK --interval=30s --timeout=10s --start-period=60s --retries=3 \
 # Expose port (if needed for web interface)
 EXPOSE 8000
 
-CMD ["python", "main.py", "--shopify"]
-
+CMD ["python", "main.py", "--shopify", "--limit", "100"]

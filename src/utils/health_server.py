@@ -6,6 +6,7 @@ This provides HTTP endpoints for fly.io health checks and monitoring.
 
 import json
 import logging
+import os
 import threading
 import time
 from datetime import datetime, timedelta
@@ -178,7 +179,6 @@ class HealthHandler(BaseHTTPRequestHandler):
                     })
         
         # Environment info
-        import os
         status['environment'] = {
             'python_path': os.environ.get('PYTHONPATH', ''),
             'env': os.environ.get('ENV', ''),

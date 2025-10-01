@@ -1,6 +1,5 @@
 import requests
 import logging
-import time
 from typing import List, Dict
 from utils.resilience import (
     resilient_operation,
@@ -117,26 +116,3 @@ class XBZClient:
             logger.error(f"Unexpected error in XBZ API call: {e}")
             raise
     
-    def test_connection(self) -> bool:
-        """
-        Test connection to XBZ API.
-        
-        Returns:
-            True if connection successful, False otherwise
-        """
-        try:
-            logger.info("Testing XBZ API connection...")
-            
-            # Try to get a small sample of products
-            products = self.get_products()
-            
-            if isinstance(products, list):
-                logger.info(f"✅ XBZ API connection successful - found {len(products)} products")
-                return True
-            else:
-                logger.error("❌ XBZ API connection test failed - unexpected response format")
-                return False
-                
-        except Exception as e:
-            logger.error(f"❌ XBZ API connection test failed: {e}")
-            return False

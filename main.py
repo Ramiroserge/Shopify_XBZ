@@ -123,8 +123,7 @@ def run_product_extraction(args):
         logger.info(f"Google Drive upload: {'enabled' if upload_to_gdrive else 'disabled'}")
         
         extractor = ProductExtractor(
-            upload_to_gdrive=upload_to_gdrive,
-            gdrive_folder=args.folder
+            upload_to_gdrive=upload_to_gdrive
         )
         
         # Run extraction with retry logic built into extractor
@@ -272,6 +271,69 @@ def run_shopify_loading(args):
         raise  # Re-raise to trigger retry mechanism
 
 
+@resilient_operation(
+    operation_name="Incremental Product Loading",
+    max_attempts=3,
+    min_wait=5.0,
+    max_wait=30.0
+)
+def run_incremental_loading(args):
+    """Run the incremental product loading process with resilient error handling."""
+    logger.info("Starting Incremental Product Loading...")
+    logger.info("=" * 50)
+    start_time = time.time()
+    
+    try:
+        # Import the incremental loader
+        from etl.incremental_load import IncrementalProductLoader
+        
+        # Initialize incremental loader
+        loader = IncrementalProductLoader()
+        
+        # Test Shopify connection first
+        logger.info("Testing Shopify connection...")
+        loader.shopify_client.get_products()  # Test connection
+        logger.info("✅ Shopify connection successful")
+        
+        # Run incremental loading
+        logger.info("Running incremental product loading...")
+        summary = loader.load_incremental_products()
+        
+        # Log summary
+        logger.info("Incremental loading completed!")
+        logger.info(f"XBZ products: {summary['total_xbz']}")
+        logger.info(f"Shopify products: {summary['total_shopify']}")
+        logger.info(f"Missing products: {summary['missing']}")
+        logger.info(f"Created: {summary['created']}")
+        logger.info(f"Errors: {len(summary['errors'])}")
+        logger.info(f"Duration: {summary['duration']:.2f}s")
+        
+        if summary['errors']:
+            logger.warning(f"\n⚠️  {len(summary['errors'])} errors encountered:")
+            for error in summary['errors'][:5]:  # Show first 5 errors
+                logger.warning(f"  - {error}")
+            if len(summary['errors']) > 5:
+                logger.warning(f"  ... and {len(summary['errors']) - 5} more errors")
+        
+        # Consider partial success if some products were processed
+        if summary['created'] == 0 and summary['errors']:
+            raise Exception(f"No products created successfully. First error: {summary['errors'][0]}")
+        
+        log_operation_metrics("Incremental Product Loading", start_time, success=True)
+        return True
+        
+    except Exception as e:
+        logger.error(f"Incremental product loading failed: {e}")
+        logger.error("\nPlease verify:")
+        logger.error("1. Created a .env file with SHOPIFY_SHOP_DOMAIN and SHOPIFY_ACCESS_TOKEN")
+        logger.error("2. Valid Shopify API credentials and permissions")
+        logger.error("3. Shopify API is accessible and responding")
+        logger.error("4. XBZ API is accessible and responding")
+        
+        log_operation_metrics("Incremental Product Loading", start_time, success=False, error=e)
+        raise  # Re-raise to trigger retry mechanism
+
+
 def main():
     """Main ETL process entry point."""
     parser = argparse.ArgumentParser(
@@ -281,19 +343,18 @@ def main():
 Examples:
   python main.py                                    # Run all ETL processes (auto-timestamped filename)
   python main.py --no-gdrive                       # Run without Google Drive upload
-  python main.py --folder "My Products"            # Use custom Google Drive folder
   python main.py --output "data/output/my.csv"     # Use custom output file (no timestamp)
   python main.py --shopify                          # Load products to Shopify
   python main.py --shopify --csv-file "data/output/products.csv"  # Load specific CSV to Shopify
   python main.py --shopify --limit 5               # Load only 5 products to Shopify
+  python main.py --incremental                     # Run incremental load (only create missing products)
+  python main.py --incremental --limit 100         # Incremental load with limit
         """
     )
     
     # Product extraction arguments
     parser.add_argument('--no-gdrive', action='store_true', 
                        help='Disable Google Drive upload (only save to local CSV)')
-    parser.add_argument('--folder', default='XBZ Products', 
-                       help='Google Drive folder name (default: XBZ Products)')
     parser.add_argument('--output', default=None,
                        help='Output CSV file path (default: auto-generated with timestamp)')
     
@@ -304,6 +365,10 @@ Examples:
                        help='CSV file to load to Shopify (default: use most recent)')
     parser.add_argument('--limit', type=int, default=None,
                        help='Limit number of products to process (for testing)')
+    
+    # Incremental loading arguments
+    parser.add_argument('--incremental', action='store_true',
+                       help='Run incremental load (only create missing products, no updates)')
     
     # Process selection arguments
     parser.add_argument('--skip-products', action='store_true',
@@ -372,6 +437,17 @@ Examples:
             logger.info("Skipping Shopify loading (--skip-shopify flag used)")
         elif not args.shopify:
             logger.info("Shopify loading not requested (use --shopify to enable)")
+        
+        # Run incremental loading (if requested)
+        if args.incremental:
+            try:
+                incremental_success = run_incremental_loading(args)
+                operations_completed.append("Incremental Loading")
+                logger.info("✅ Incremental loading completed successfully")
+                success = success and incremental_success
+            except Exception as e:
+                logger.error(f"\n❌ ETL process failed at incremental loading: {e}")
+                success = False
         
         # Final status reporting
         total_duration = time.time() - overall_start_time

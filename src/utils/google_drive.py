@@ -5,13 +5,11 @@ This module handles uploading files to Google Drive using the Google Drive API.
 """
 
 import os
-import json
 import yaml
 from typing import Optional
 from google.oauth2 import service_account
 from googleapiclient.discovery import build
 from googleapiclient.http import MediaFileUpload
-from dotenv import load_dotenv
 
 
 class GoogleDriveUploader:
@@ -24,8 +22,6 @@ class GoogleDriveUploader:
         Args:
             config_path: Path to the configuration YAML file
         """
-        load_dotenv()
-        
         self.config_path = config_path
         self.service = None
         self.folder_id = None
@@ -119,30 +115,15 @@ class GoogleDriveUploader:
             file_extension = os.path.splitext(file_path)[1].lower()
             mime_type = 'text/csv' if file_extension == '.csv' else 'application/octet-stream'
             
-            # Upload the file
+            # Upload the file with support for shared drives
             media = MediaFileUpload(file_path, mimetype=mime_type)
             
-            # Try to upload to shared drive first, then regular drive
-            try:
-                # First try with supportsAllDrives parameter for shared drives
-                file = self.service.files().create(
-                    body=file_metadata, 
-                    media_body=media, 
-                    fields='id,name,webViewLink',
-                    supportsAllDrives=True
-                ).execute()
-            except Exception as e:
-                if "storageQuotaExceeded" in str(e) or "Service Accounts do not have storage quota" in str(e):
-                    print("Service account storage quota exceeded. Trying to upload to shared drive...")
-                    # Try to upload to the shared drive folder
-                    file = self.service.files().create(
-                        body=file_metadata, 
-                        media_body=media, 
-                        fields='id,name,webViewLink',
-                        supportsAllDrives=True
-                    ).execute()
-                else:
-                    raise e
+            file = self.service.files().create(
+                body=file_metadata, 
+                media_body=media, 
+                fields='id,name,webViewLink',
+                supportsAllDrives=True
+            ).execute()
             
             file_id = file.get('id')
             file_name = file.get('name')
@@ -157,28 +138,3 @@ class GoogleDriveUploader:
         except Exception as e:
             print(f"Upload failed: {e}")
             return None
-    
-
-def upload_to_google_drive(file_path: str, folder_id: Optional[str] = None, 
-                          config_path: str = "config/config.yaml") -> bool:
-    """
-    Convenience function to upload a file to Google Drive.
-    
-    Args:
-        file_path: Path to the file to upload
-        folder_id: ID of the folder to upload to (optional, uses configured folder if not provided)
-        config_path: Path to the configuration YAML file
-        
-    Returns:
-        bool: True if upload successful, False otherwise
-    """
-    uploader = GoogleDriveUploader(config_path)
-    
-    # Authenticate
-    if not uploader.authenticate():
-        return False
-    
-    # Upload file to specified or configured folder
-    file_id = uploader.upload_file(file_path, folder_id)
-    
-    return file_id is not None
