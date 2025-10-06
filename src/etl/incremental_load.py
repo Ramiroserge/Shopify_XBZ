@@ -40,7 +40,6 @@ class IncrementalProductLoader:
         self.shopify_loader = ShopifyProductLoader()
         
         # Data storage
-        self.existing_products = {}  # unique_code -> product_data
         self.existing_products_by_sku = {}  # sku -> product_data
         self.xbz_products = {}  # codigo_composto -> raw_xbz_data
         self.missing_products = []  # Products to create
@@ -79,7 +78,7 @@ class IncrementalProductLoader:
                 self.progress_logger.info("✅ No missing products found! All products are up to date.")
                 return {
                     'total_xbz': len(self.xbz_products),
-                    'total_shopify': len(self.existing_products),
+                    'total_shopify': len(self.existing_products_by_sku),
                     'missing': 0,
                     'created': 0,
                     'errors': [],
@@ -102,7 +101,7 @@ class IncrementalProductLoader:
             
             return {
                 'total_xbz': len(self.xbz_products),
-                'total_shopify': len(self.existing_products),
+                'total_shopify': len(self.existing_products_by_sku),
                 'missing': missing_count,
                 'transformed': len(transformed_products),
                 'created': creation_results['created'],
@@ -132,8 +131,6 @@ class IncrementalProductLoader:
                 # Store product data by SKU
                 if sku:
                     self.existing_products_by_sku[sku] = product
-                    # Also store in existing_products for summary reporting
-                    self.existing_products[sku] = product
             
             logger.info(f"Fetched {len(all_products)} total Shopify products")
             logger.info(f"Indexed {len(self.existing_products_by_sku)} by SKU")
@@ -330,7 +327,7 @@ class IncrementalProductLoader:
         self.progress_logger.info("🎉 Incremental loading completed!")
         self.progress_logger.info(f"📊 Summary:")
         self.progress_logger.info(f"   📥 XBZ products: {len(self.xbz_products):,}")
-        self.progress_logger.info(f"   🏪 Shopify products: {len(self.existing_products):,}")
+        self.progress_logger.info(f"   🏪 Shopify products: {len(self.existing_products_by_sku):,}")
         self.progress_logger.info(f"   🔍 Missing products: {len(self.missing_products):,}")
         self.progress_logger.info(f"   ✅ Created: {creation_results['created']:,}")
         self.progress_logger.info(f"   📁 Collection assignments: {creation_results['collection_assignments']:,}")
@@ -342,7 +339,7 @@ class IncrementalProductLoader:
         # Also log to file
         logger.info("Incremental loading completed!")
         logger.info(f"XBZ products: {len(self.xbz_products)}")
-        logger.info(f"Shopify products: {len(self.existing_products)}")
+        logger.info(f"Shopify products: {len(self.existing_products_by_sku)}")
         logger.info(f"Missing products: {len(self.missing_products)}")
         logger.info(f"Created: {creation_results['created']}")
         logger.info(f"Collection assignments: {creation_results['collection_assignments']}")

@@ -940,134 +940,6 @@ class ProductTransformer:
         else:
             return 'draft'  # Unknown status, keep as draft
     
-    def _build_product_options(self, cor_principal: str, cor_secundaria: str) -> List[Dict]:
-        """
-        Build product options based on color information.
-        
-        Args:
-            cor_principal: Primary color
-            cor_secundaria: Secondary color
-            
-        Returns:
-            List of option inputs
-        """
-        options = []
-        
-        if cor_principal:
-            options.append({
-                'name': 'Color',
-                'values': [cor_principal]
-            })
-        
-        if cor_secundaria and cor_secundaria != cor_principal:
-            if options and options[0]['name'] == 'Color':
-                options[0]['values'].append(cor_secundaria)
-            else:
-                options.append({
-                    'name': 'Color',
-                    'values': [cor_secundaria]
-                })
-        
-        return options
-    
-    def _build_metafields(self, row: pd.Series, universal_product_id: str, markup_info: Dict, final_price: float, original_price: float, customization_value: float = 0.0) -> List[Dict]:
-        """
-        Build metafields for the product.
-        
-        Args:
-            row: Original product data
-            universal_product_id: Universal product ID
-            markup_info: Markup calculation info
-            final_price: Final price with markup
-            original_price: Original price
-            
-        Returns:
-            List of metafield inputs
-        """
-        metafields = []
-        
-        # Universal product ID
-        metafields.append({
-            'namespace': 'xbz',
-            'key': 'universal_product_id',
-            'value': universal_product_id,
-            'type': 'single_line_text_field'
-        })
-        
-        # Product identification metafields
-        metafields.extend([
-            {
-                'namespace': 'product',
-                'key': 'unique_code',
-                'value': str(row.get('CodigoXbz', '')),
-                'type': 'single_line_text_field'
-            },
-            {
-                'namespace': 'product',
-                'key': 'vendor',
-                'value': 'XBZ',
-                'type': 'single_line_text_field'
-            }
-        ])
-        
-        # XBZ specific data
-        metafields.extend([
-            {
-                'namespace': 'xbz',
-                'key': 'xbz_id',
-                'value': str(row.get('IdProduto', '')),
-                'type': 'single_line_text_field'
-            },
-            {
-                'namespace': 'xbz',
-                'key': 'xbz_code',
-                'value': str(row.get('CodigoXbz', '')),
-                'type': 'single_line_text_field'
-            },
-            {
-                'namespace': 'xbz',
-                'key': 'ncm',
-                'value': str(row.get('Ncm', '')),
-                'type': 'single_line_text_field'
-            }
-        ])
-        
-        # Markup information
-        metafields.extend([
-            {
-                'namespace': 'pricing',
-                'key': 'original_price',
-                'value': str(original_price),
-                'type': 'number_decimal'
-            },
-            {
-                'namespace': 'pricing',
-                'key': 'markup_value',
-                'value': str(markup_info['markup_value']),
-                'type': 'number_decimal'
-            },
-            {
-                'namespace': 'pricing',
-                'key': 'markup_matched_collection',
-                'value': markup_info['matched_collection'],
-                'type': 'single_line_text_field'
-            },
-            {
-                'namespace': 'pricing',
-                'key': 'final_price',
-                'value': str(final_price),
-                'type': 'number_decimal'
-            },
-            {
-                'namespace': 'pricing',
-                'key': 'customization_value',
-                'value': str(customization_value),
-                'type': 'number_decimal'
-            }
-        ])
-        
-        return metafields
-    
     def transform_product(self, row: pd.Series) -> Dict:
         """
         Transform a single product row into Shopify format.
@@ -1168,7 +1040,7 @@ class ProductTransformer:
                 # Price (in variant)
                 'variants': [{
                     'title': 'Default Title',
-                    'price': str(final_price),  # Final price with markup
+                    'price': f'{final_price:.2f}',  # Final price with markup (2 decimal places)
                     'sku': sku,
                     'weight': weight,  # Weight in grams from XBZ Peso field
                     'height': height,  # Height from XBZ Altura field (for options)

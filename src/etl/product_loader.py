@@ -323,9 +323,18 @@ class ShopifyProductLoader:
             if shopify_variants and xbz_variant:
                 shopify_variant = shopify_variants[0]['node']
                 
-                # 7. Compare PRICE
-                xbz_price = str(xbz_variant.get('price', '0')).strip()
-                shopify_price = str(shopify_variant.get('price', '0')).strip()
+                # 7. Compare PRICE (normalize to 2 decimal places)
+                xbz_price_raw = xbz_variant.get('price', '0')
+                shopify_price_raw = shopify_variant.get('price', '0')
+                
+                # Convert to float and format to 2 decimal places for consistent comparison
+                try:
+                    xbz_price = f"{float(xbz_price_raw):.2f}"
+                    shopify_price = f"{float(shopify_price_raw):.2f}"
+                except (ValueError, TypeError):
+                    xbz_price = str(xbz_price_raw).strip()
+                    shopify_price = str(shopify_price_raw).strip()
+                
                 if xbz_price != shopify_price:
                     differences.append(f"price: '{shopify_price}' → '{xbz_price}'")
                 
@@ -526,7 +535,7 @@ class ShopifyProductLoader:
         }
         
         return mutation, variables
-
+    
     def remove_product_from_collection_mutation(self, product_id: str, collection_id: str) -> Tuple[str, Dict[str, Any]]:
         """
         Create a mutation to remove a product from a collection.
@@ -638,75 +647,6 @@ class ShopifyProductLoader:
             logger.warning(f"Publish failed: {e}")
             return False
     
-    def create_variants_mutation(self, product_id: str, product: Dict[str, Any], location_id: str = "gid://shopify/Location/1") -> Tuple[str, Dict[str, Any]]:
-        """
-        Create GraphQL mutation for adding variants to a product (Step 2: Variants with pricing).
-        
-        Args:
-            product_id: Shopify product ID
-            product: Product data containing variant information
-            location_id: Shopify location ID for inventory
-            
-        Returns:
-            Tuple of (mutation_string, input_data)
-        """
-        mutation = """
-        mutation productVariantsBulkCreate($productId: ID!, $variants: [ProductVariantsBulkInput!]!) {
-            productVariantsBulkCreate(productId: $productId, variants: $variants) {
-                product { id }
-                productVariants { id title price sku }
-                userErrors { field message }
-            }
-        }
-        """
-        
-        # Extract variant data from product
-        variant_data = product.get('variants', [{}])[0]
-        
-        # Build variants input data with correct schema (2024-04+ API)
-        variants_input = [{
-            "price": str(variant_data.get('price') or "0"),
-            "taxable": False,  # Don't add taxes to products
-            # Use optionValues for dimensions that will appear in Variantes section
-            "optionValues": [
-                {
-                    "name": f"{variant_data.get('height') or 0}cm",
-                    "optionName": "Altura"
-                },
-                {
-                    "name": f"{variant_data.get('width') or 0}cm",
-                    "optionName": "Largura"
-                },
-                {
-                    "name": f"{variant_data.get('depth') or 0}cm",
-                    "optionName": "Profundidade"
-                }
-            ],
-            # SKU goes inside inventoryItem
-            "inventoryItem": {
-                "sku": variant_data.get('sku') or "",
-                "tracked": True,
-                # Add measurements if available
-                **self._build_measurement_object(variant_data)
-            },
-            "inventoryQuantities": [{
-                "locationId": location_id,
-                "availableQuantity": int(
-                    variant_data.get('inventoryQuantities', [{}])[0].get('availableQuantity', 0)
-                )
-            }]
-        }]
-        
-        # Build input data for variant creation
-        input_data = {
-            "productId": product_id,
-            "variants": variants_input
-        }
-        
-        # Debug logging
-        logger.info(f"Variant creation input data (Step 2): {json.dumps(input_data, indent=2)}")
-        
-        return mutation, input_data
     
     def get_default_variant(self, product_id: str) -> Tuple[str, str]:
         """
@@ -782,7 +722,7 @@ class ShopifyProductLoader:
             "productId": product_id,
             "variants": [{
                 "id": variant_id,
-                "price": str(price),
+                "price": price,
                 "taxable": False,  # Don't add taxes to products
                 "inventoryItem": inventory_item
             }]
@@ -818,38 +758,6 @@ class ShopifyProductLoader:
         else:
             return {}
 
-    def inventory_set_quantities(self, inventory_item_id: str, location_id: str, available: int) -> Tuple[str, Dict[str, Any]]:
-        """
-        Set inventory quantities at a location.
-        
-        Args:
-            inventory_item_id: Shopify inventory item ID
-            location_id: Shopify location ID
-            available: Available quantity
-            
-        Returns:
-            Tuple of (mutation_string, variables)
-        """
-        mutation = """
-        mutation inventorySetQuantities($inventoryItemId: ID!, $locationId: ID!, $available: Int!) {
-            inventorySetQuantities(input: {
-                reason: CORRECTION
-                name: "xbz-initial-load"
-                quantities: [
-                    { inventoryItemId: $inventoryItemId, locationId: $locationId, quantity: $available }
-                ]
-            }) {
-                userErrors { field message }
-            }
-        }
-        """
-        
-        variables = {
-            "inventoryItemId": inventory_item_id,
-            "locationId": location_id,
-            "available": int(available)
-        }
-        return mutation, variables
     
     def inventory_adjust_quantities(self, inventory_item_id: str, location_id: str, desired: int, current: int = 0) -> Tuple[Optional[str], Optional[Dict[str, Any]]]:
         delta = int(desired) - int(current)
@@ -1016,11 +924,11 @@ class ShopifyProductLoader:
                 strict_id = self._strict_collection_id_by_handle(resolved_handle)
                 if strict_id:
                     collection_ids.append(strict_id)
-                    if resolved_handle != raw_handle:
-                        logger.info(f"Resolved collection '{raw_handle}' -> '{resolved_handle}' → {strict_id}")
-                    continue
+                if resolved_handle != raw_handle:
+                    logger.info(f"Resolved collection '{raw_handle}' -> '{resolved_handle}' → {strict_id}")
+                continue
 
-                logger.warning(f"Collection not found for handle '{raw_handle}' (resolved: '{resolved_handle}')")
+            logger.warning(f"Collection not found for handle '{raw_handle}' (resolved: '{resolved_handle}')")
 
         return collection_ids
 
@@ -1072,101 +980,6 @@ class ShopifyProductLoader:
         
         return input_data
     
-    def create_product_variant_mutation(self, product_id: str, variant_data: Dict[str, Any]) -> str:
-        """
-        Create a GraphQL mutation to create a product variant.
-        
-        Args:
-            product_id: The Shopify product ID
-            variant_data: Variant data
-            
-        Returns:
-            GraphQL mutation string
-        """
-        mutation = """
-        mutation productVariantsBulkCreate($productId: ID!, $variants: [ProductVariantsBulkInput!]!) {
-            productVariantsBulkCreate(productId: $productId, variants: $variants) {
-                product {
-                    id
-                }
-                productVariants {
-                    id
-                    title
-                    price
-                    sku
-                }
-                userErrors {
-                    field
-                    message
-                }
-            }
-        }
-        """
-        
-        # Build variant input for productVariantsBulkCreate
-        input_data = {
-            "productId": product_id,
-            "variants": [{
-                "price": str(variant_data.get('price', '0')),
-                "taxable": False,  # Don't add taxes to products
-                "optionValues": [{
-                    "name": "Title",
-                    "value": "Default Title"
-                }],
-                "inventoryItem": {
-                    "sku": variant_data.get('sku', ''),
-                    "tracked": True
-                },
-                "inventoryQuantities": [{
-                    "locationId": "gid://shopify/Location/1",  # Default location ID
-                    "availableQuantity": int(variant_data.get('inventoryQuantity', 0))
-                }]
-            }]
-        }
-        
-        # Clean input data - only keep non-empty values
-        cleaned_data = {}
-        for key, value in input_data.items():
-            if value is not None and value != '':
-                cleaned_data[key] = value
-        
-        return mutation, cleaned_data
-    
-    def update_product_description_mutation(self, product_id: str, description: str) -> str:
-        """
-        Create a GraphQL mutation to update product description.
-        
-        Args:
-            product_id: The Shopify product ID
-            description: Product description in HTML format
-            
-        Returns:
-            GraphQL mutation string and input data
-        """
-        mutation = """
-        mutation productUpdate($input: ProductInput!) {
-            productUpdate(input: $input) {
-                product {
-                    id
-                    title
-                    descriptionHtml
-                }
-                userErrors {
-                    field
-                    message
-                }
-            }
-        }
-        """
-        
-        # Build update input
-        input_data = {
-            "id": product_id,
-            "descriptionHtml": description
-        }
-        
-        return mutation, input_data
-    
     def update_product_mutation(self, product_id: str, updates: Dict[str, Any]) -> str:
         """
         Create GraphQL mutation for updating an existing product.
@@ -1212,47 +1025,6 @@ class ShopifyProductLoader:
             input_data['tags'] = updates['tags']
         if 'status' in updates:
             input_data['status'] = updates['status']
-        
-        return mutation, input_data
-    
-    
-    def create_metafield_mutation(self, product_id: str, universal_id: str) -> str:
-        """
-        Create GraphQL mutation for adding a metafield to a product.
-        
-        Args:
-            product_id: Shopify product ID
-            universal_id: Universal product ID value
-            
-        Returns:
-            GraphQL mutation string
-        """
-        mutation = f"""
-        mutation metafieldsSet($metafields: [MetafieldsSetInput!]!) {{
-            metafieldsSet(metafields: $metafields) {{
-                metafields {{
-                    id
-                    namespace
-                    key
-                    value
-                }}
-                userErrors {{
-                    field
-                    message
-                }}
-            }}
-        }}
-        """
-        
-        input_data = {
-            "metafields": [{
-                "ownerId": product_id,
-                "namespace": "custom",
-                "key": "universal_product_id",
-                "value": universal_id,
-                "type": "single_line_text_field"
-            }]
-        }
         
         return mutation, input_data
     
@@ -1425,7 +1197,7 @@ class ShopifyProductLoader:
         
         Args:
             product: Transformed XBZ product
-            
+
         Returns:
             Result dictionary with success status and details
         """
@@ -1435,12 +1207,11 @@ class ShopifyProductLoader:
             'published': 0,
             'errors': []
         }
-        
+
         try:
             # Step 1: Create the product with basic info
             mutation, input_data = self.create_product_mutation(product)
             response = self.shopify_client._make_request(mutation, {"input": input_data})
-
             if 'productCreate' in response.get('data', {}):
                 product_data = response['data']['productCreate']
                 if product_data.get('product'):
@@ -1453,7 +1224,7 @@ class ShopifyProductLoader:
                     if sku:
                         self.created_product_ids[sku] = product_id
                         self.resolved_product_ids[sku] = product_id
-                    self.processed_product_ids.add(product_id)
+                        self.processed_product_ids.add(product_id)
 
                     # Step 2: Update variant with pricing and inventory
                     if product.get('variants'):
@@ -1464,9 +1235,14 @@ class ShopifyProductLoader:
                             # Update price, SKU, and weight
                             v = product['variants'][0] or {}
                             sku = v.get('sku') or ""
-                            price = str(v.get('price') or "0")
+                            # Handle price formatting safely
+                            price_raw = v.get('price') or 0
+                            try:
+                                price = f"{float(price_raw):.2f}"
+                            except (ValueError, TypeError):
+                                # If conversion fails, use the raw value as string
+                                price = str(price_raw)
                             weight = v.get('weight')
-
                             m_var, vars_var = self.variant_bulk_update_mutation(product_id, variant_id, sku, price, weight)
                             resp_var = self.shopify_client._make_request(m_var, vars_var)
                             var_errors = (resp_var or {}).get("data", {}).get("productVariantsBulkUpdate", {}).get("userErrors", [])
@@ -1491,7 +1267,6 @@ class ShopifyProductLoader:
                                         result['errors'].extend(adj_errors)
                                     else:
                                         logger.debug(f"Step 2b - Updated inventory for: {title}")
-
                         except Exception as e:
                             logger.error(f"Error updating variant for {title}: {e}")
                             result['errors'].append(f"Variant update error: {str(e)}")
@@ -1625,72 +1400,83 @@ class ShopifyProductLoader:
                     sku = self._extract_sku_from_transformed(product)
                     if sku:
                         self.resolved_product_ids[sku] = product_id
-                    self.processed_product_ids.add(product_id)
+                        self.processed_product_ids.add(product_id)
 
-                    # Step 2: Update variant fields
-                    variant_data = product.get('variants', [{}])[0] if product.get('variants') else {}
-                    if variant_data:
+                # Step 2: Update variant fields
+                variant_data = product.get('variants', [{}])[0] if product.get('variants') else {}
+                if variant_data:
+                    try:
+                        location_id = self.get_location_id()
+                        variant_id, inventory_item_id = self.get_default_variant(product_id)
+                        
+                        # Handle price formatting safely
+                        price_raw = variant_data.get('price', 0)
                         try:
-                            location_id = self.get_location_id()
-                            variant_id, inventory_item_id = self.get_default_variant(product_id)
-                            
-                            price = str(variant_data.get('price', '0'))
-                            sku = str(variant_data.get('sku', ''))
-                            weight = variant_data.get('weight')
-                            
-                            mutation, variables = self.variant_bulk_update_mutation(product_id, variant_id, sku, price, weight)
+                            price = f"{float(price_raw):.2f}"
+                        except (ValueError, TypeError):
+                            # If conversion fails, use the raw value as string
+                            price = str(price_raw)
+                        sku = str(variant_data.get('sku', ''))
+                        weight = variant_data.get('weight')
+                        
+                        mutation, variables = self.variant_bulk_update_mutation(product_id, variant_id, sku, price, weight)
+                        response = self.shopify_client._make_request(mutation, variables)
+                        
+                        var_errors = response.get('data', {}).get('productVariantsBulkUpdate', {}).get('userErrors', [])
+                        if var_errors:
+                            logger.warning(f"Variant update errors for {product_title}: {var_errors}")
+                            result['errors'].extend(var_errors)
+                        else:
+                            logger.info(f"  ✓ Updated variant (price: {price}, SKU: {sku}, weight: {weight}g) for: {product_title}")
+                        
+                        # Step 3: Update inventory
+                        inventory_data = variant_data.get('inventoryQuantities', [{}])
+                        desired_inventory = int(inventory_data[0].get('availableQuantity', 0)) if inventory_data else 0
+                        current_inventory = self.get_current_available(inventory_item_id, location_id)
+                        
+                        mutation, variables = self.inventory_adjust_quantities(
+                            inventory_item_id, location_id, desired_inventory, current=current_inventory
+                        )
+                        
+                        if mutation and variables:
                             response = self.shopify_client._make_request(mutation, variables)
-                            
-                            var_errors = response.get('data', {}).get('productVariantsBulkUpdate', {}).get('userErrors', [])
-                            if var_errors:
-                                logger.warning(f"Variant update errors for {product_title}: {var_errors}")
-                                result['errors'].extend(var_errors)
+                            inv_errors = response.get('data', {}).get('inventoryAdjustQuantities', {}).get('userErrors', [])
+                            if inv_errors:
+                                logger.warning(f"Inventory update errors for {product_title}: {inv_errors}")
+                                result['errors'].extend(inv_errors)
                             else:
-                                logger.info(f"  ✓ Updated variant (price: {price}, SKU: {sku}, weight: {weight}g) for: {product_title}")
-                            
-                            # Step 3: Update inventory
-                            inventory_data = variant_data.get('inventoryQuantities', [{}])
-                            desired_inventory = int(inventory_data[0].get('availableQuantity', 0)) if inventory_data else 0
-                            current_inventory = self.get_current_available(inventory_item_id, location_id)
-                            
-                            mutation, variables = self.inventory_adjust_quantities(
-                                inventory_item_id, location_id, desired_inventory, current=current_inventory
-                            )
-                            
-                            if mutation and variables:
-                                response = self.shopify_client._make_request(mutation, variables)
-                                inv_errors = response.get('data', {}).get('inventoryAdjustQuantities', {}).get('userErrors', [])
-                                if inv_errors:
-                                    logger.warning(f"Inventory update errors for {product_title}: {inv_errors}")
-                                    result['errors'].extend(inv_errors)
-                                else:
-                                    delta = desired_inventory - current_inventory
-                                    logger.info(f"  ✓ Updated inventory for {product_title}: {current_inventory} → {desired_inventory} (delta: {delta:+d})")
-                            else:
-                                logger.info(f"  ✓ No inventory adjustment needed for {product_title}")
-                                    
-                        except Exception as e:
-                            logger.error(f"Error updating variants for {product_title}: {e}")
-                            result['errors'].append(f"Variant update error for {product_title}: {str(e)}")
+                                delta = desired_inventory - current_inventory
+                                logger.info(f"  ✓ Updated inventory for {product_title}: {current_inventory} → {desired_inventory} (delta: {delta:+d})")
+                        else:
+                            logger.info(f"  ✓ No inventory adjustment needed for {product_title}")
+                    
+                    except Exception as e:
+                        logger.error(f"Error updating variants for {product_title}: {e}")
+                        result['errors'].append(f"Variant update error for {product_title}: {str(e)}")
 
                     # Step 4: Update image if different
+                    # Note: Skip image URL comparison as Shopify transforms URLs to its CDN
+                    # This prevents unnecessary image updates due to URL differences
                     xbz_featured_image = product.get('featuredImage') or {}
-                    shopify_featured_image = shopify_product.get('featuredImage') or {}
                     xbz_image_url = xbz_featured_image.get('url', '').strip()
-                    shopify_image_url = shopify_featured_image.get('url', '').strip()
-                    if xbz_image_url and xbz_image_url != shopify_image_url:
-                        try:
-                            mutation, variables = self.attach_product_image_mutation(product_id, xbz_image_url)
-                            response = self.shopify_client._make_request(mutation, variables)
-                            img_errors = response.get('data', {}).get('productCreateMedia', {}).get('userErrors', [])
-                            if img_errors:
-                                logger.warning(f"Image update errors for {product_title}: {img_errors}")
-                                result['errors'].extend(img_errors)
-                            else:
-                                logger.info(f"  ✓ Updated image for: {product_title}")
-                        except Exception as e:
-                            logger.error(f"Error updating image for {product_title}: {e}")
-                            result['errors'].append(f"Image update error: {str(e)}")
+                    if xbz_image_url:
+                        # Check if Shopify product already has an image (any image)
+                        shopify_featured_image = shopify_product.get('featuredImage') or {}
+                        shopify_image_url = shopify_featured_image.get('url', '').strip()
+                        # Only update if Shopify product has no image at all
+                        if not shopify_image_url:
+                            try:
+                                mutation, variables = self.attach_product_image_mutation(product_id, xbz_image_url)
+                                response = self.shopify_client._make_request(mutation, variables)
+                                img_errors = response.get('data', {}).get('productCreateMedia', {}).get('userErrors', [])
+                                if img_errors:
+                                    logger.warning(f"Image update errors for {product_title}: {img_errors}")
+                                    result['errors'].extend(img_errors)
+                                else:
+                                    logger.info(f"  ✓ Updated image for: {product_title}")
+                            except Exception as e:
+                                logger.error(f"Error updating image for {product_title}: {e}")
+                                result['errors'].append(f"Image update error: {str(e)}")
 
                     # Step 5: Collection assignment
                     if sku:
@@ -1748,491 +1534,21 @@ class ShopifyProductLoader:
                                 result['errors'].append(f"Collection processing error: {str(e)}")
 
                     result['success'] = True
-                    logger.info(f"🎉 Successfully updated complete product: {product_title}")
+                    logger.debug(f"🎉 Successfully updated complete product: {product_title}")
 
                 else:
                     errors = product_data.get('userErrors', [])
                     result['errors'].extend(errors)
                     logger.error(f"Failed to update product {product_title}: {errors}")
             else:
-                logger.error(f"Unexpected product update response for {product_title}: {response}")
+                logger.error(f"Unexpected product update response: {response}")
                 result['errors'].append("Unexpected response from product update")
 
         except Exception as e:
-            logger.error(f"Error updating product {product.get('title')}: {e}")
+            logger.error(f"Error updating product {product_title}: {e}")
             result['errors'].append(str(e))
 
         return result
-    
-    def execute_operations(self) -> Dict[str, Any]:
-        """
-        Execute all product operations (create, update, collection assignments).
-
-        Returns:
-            Execution summary
-        """
-        logger.info("Executing product operations...")
-
-        results = {
-            'created': 0,
-            'updated': 0,
-            'collection_assignments': 0,
-            'published': 0,
-            'errors': []
-        }
-
-        # Create new products using two-step approach
-        for product in self.products_to_create:
-            try:
-                # Step 1: Create the product with basic info (title, description, type, vendor, tags, status, SEO)
-                mutation, input_data = self.create_product_mutation(product)
-                response = self.shopify_client._make_request(mutation, {"input": input_data})
-
-                # Log cost information if available
-                if 'extensions' in response and 'cost' in response['extensions']:
-                    cost_info = response['extensions']['cost']
-                    throttle_info = cost_info.get('throttleStatus', {})
-                    logger.info(f"Product creation cost: {cost_info.get('requestedQueryCost', 'N/A')}")
-                    logger.info(f"Throttle status: {throttle_info.get('currentlyAvailable', 'N/A')}/{throttle_info.get('maximumAvailable', 'N/A')}")
-
-                if 'productCreate' in response.get('data', {}):
-                    product_data = response['data']['productCreate']
-                    if product_data.get('product'):
-                        results['created'] += 1
-                        title = product_data['product']['title']
-                        product_id = product_data['product']['id']
-                        logger.debug(f"Step 1 - Created product: {title}")
-                        
-                        # Store product ID for collection assignment
-                        sku = self._extract_sku_from_transformed(product)
-                        if sku:
-                            self.created_product_ids[sku] = product_id
-                            self.resolved_product_ids[sku] = product_id
-                        # Track processed product id
-                        self.processed_product_ids.add(product_id)
-
-                        # Step 2: Update the default variant with pricing and inventory (separate calls)
-                        if product.get('variants'):
-                            try:
-                                # Get location and default variant + inventory item
-                                location_id = self.get_location_id()
-                                variant_id, inventory_item_id = self.get_default_variant(product_id)
-
-                                # --- 2a) Price + SKU (bulk update for existing variant, no inventory here) ---
-                                v = product['variants'][0] or {}
-                                sku = v.get('sku') or ""
-                                price = str(v.get('price') or "0")
-                                weight = v.get('weight')  # Weight from XBZ Peso field
-
-                                m_var, vars_var = self.variant_bulk_update_mutation(product_id, variant_id, sku, price, weight)
-                                resp_var = self.shopify_client._make_request(m_var, vars_var)
-                                var_section = (resp_var or {}).get("data", {}).get("productVariantsBulkUpdate") or {}
-                                var_errors = var_section.get("userErrors", [])
-                                if var_errors:
-                                    logger.warning(f"Variant bulk update errors: {var_errors}")
-                                else:
-                                    logger.debug(f"Step 2a - Updated variant price/SKU for: {title}")
-
-                                # --- 2b) Inventory (adjust available quantity only) ---
-                                # Desired available quantity from QuantidadeDisponivelEstoquePrincipal
-                                desired_available = int((v.get("inventoryQuantities") or [{}])[0].get("availableQuantity", 0))
-
-                                if desired_available > 0:
-                                    # Get current available quantity to avoid double-counting on reruns
-                                    current_available = self.get_current_available(inventory_item_id, location_id)
-                                    
-                                    # Use the inventory_adjust_quantities method (available quantity only)
-                                    mutation, variables = self.inventory_adjust_quantities(
-                                        inventory_item_id, location_id, desired_available, current=current_available
-                                    )
-                                    
-                                    if mutation and variables:
-                                        try:
-                                            resp_adj = self.shopify_client._make_request(mutation, variables)
-                                            adj_section = (resp_adj or {}).get("data", {}).get("inventoryAdjustQuantities") or {}
-                                            adj_errors = adj_section.get("userErrors", [])
-                                            if adj_errors:
-                                                logger.warning(f"Inventory adjust errors: {adj_errors}")
-                                            else:
-                                                delta = desired_available - current_available
-                                                logger.info(f"Step 2b - Adjusted available inventory for: {title} ({current_available} → {desired_available}, delta: {delta:+d})")
-                                        except Exception as e:
-                                            logger.warning(f"Error adjusting inventory: {e}")
-                                    else:
-                                        logger.info(f"Step 2b - No inventory adjustment needed for: {title} (current={current_available}, desired={desired_available})")
-                                else:
-                                    logger.info(f"Step 2b - Skipped inventory adjust for: {title} (desired=0)")
-
-                            except Exception as e:
-                                logger.warning(f"Error updating variant for product {product.get('title')}: {e}")
-
-                        # Step 2c: Attach image if available (attach before metafields)
-                        # Try multiple possible locations for the image URL
-                        image_url = None
-                        
-                        # Method 1: Direct in original_urls
-                        if product.get("original_urls", {}).get("image_link"):
-                            image_url = product["original_urls"]["image_link"]
-                            logger.info(f"Step 2c - Found image in original_urls: {image_url}")
-                        
-                        # Method 2: In processing_metadata.original_urls
-                        elif product.get("processing_metadata", {}).get("original_urls", {}).get("image_link"):
-                            image_url = product["processing_metadata"]["original_urls"]["image_link"]
-                            logger.info(f"Step 2c - Found image in processing_metadata.original_urls: {image_url}")
-                        
-                        # Method 3: In featuredImage.url
-                        elif product.get("featuredImage", {}).get("url"):
-                            image_url = product["featuredImage"]["url"]
-                            logger.info(f"Step 2c - Found image in featuredImage: {image_url}")
-                        
-                        # Method 4: In media array
-                        elif product.get("media") and len(product["media"]) > 0 and product["media"][0].get("originalSource"):
-                            image_url = product["media"][0]["originalSource"]
-                            logger.info(f"Step 2c - Found image in media array: {image_url}")
-                        
-                        logger.info(f"Step 2c - Final image URL for {title}: {image_url}")
-                        
-                        if image_url:
-                            try:
-                                logger.info(f"Step 2c - Attempting to upload image: {image_url}")
-                                mutation, variables = self.attach_product_image_mutation(product_id, image_url)
-                                if logger.isEnabledFor(logging.DEBUG):
-                                    logger.debug(f"Step 2c - Image mutation variables: {json.dumps(variables, indent=2)}")
-                                
-                                response = self.shopify_client._make_request(mutation, variables)
-                                if logger.isEnabledFor(logging.DEBUG):
-                                    logger.debug(f"Step 2c - Image upload response: {json.dumps(response, indent=2)}")
-                                
-                                # Check for errors in the response
-                                if "data" in response and "productCreateMedia" in response["data"]:
-                                    media_data = response["data"]["productCreateMedia"]
-                                    image_errors = media_data.get("mediaUserErrors", [])
-                                    
-                                    if image_errors:
-                                        logger.warning(f"Image upload errors for {title}: {image_errors}")
-                                    else:
-                                        media_items = media_data.get("media", [])
-                                        if media_items:
-                                            logger.info(f"Step 2c - Image uploaded successfully for: {title}")
-                                            logger.info(f"Step 2c - Media created: {media_items}")
-                                        else:
-                                            logger.warning(f"Step 2c - No media items returned for: {title}")
-                                else:
-                                    logger.error(f"Step 2c - Unexpected response structure for {title}: {response}")
-                                    
-                            except Exception as e:
-                                logger.error(f"Error uploading image for product {title}: {e}")
-                                import traceback
-                                logger.error(f"Full traceback: {traceback.format_exc()}")
-                                # Continue even if image upload fails
-                        else:
-                            logger.info(f"Step 2c - No image URL available for: {title}")
-
-                        # Step 2d: Create metafields for vendor (with retry)
-                        metafields_to_create = [
-                            {
-                                "ownerId": product_id,
-                                "namespace": "product",
-                                "key": "vendor",
-                                "value": "XBZ",
-                                "type": "single_line_text_field"
-                            }
-                        ]
-
-                        mutation = """
-                        mutation metafieldsSet($metafields: [MetafieldsSetInput!]!) {
-                            metafieldsSet(metafields: $metafields) {
-                                metafields { id namespace key value }
-                                userErrors { field message }
-                            }
-                        }
-                        """
-
-                        attempts = 0
-                        while attempts < 3:
-                            try:
-                                variables = {"metafields": metafields_to_create}
-                                response = self.shopify_client._make_request(mutation, variables)
-                                if "data" in response and "metafieldsSet" in response["data"]:
-                                    metafields_data = response["data"]["metafieldsSet"]
-                                    metafield_errors = metafields_data.get("userErrors", [])
-                                    if metafield_errors:
-                                        logger.warning(f"Metafield creation errors for {title}: {metafield_errors}")
-                                        attempts += 1
-                                        continue
-                                    else:
-                                        created_metafields = metafields_data.get("metafields", [])
-                                        logger.info(f"Step 2d - Created {len(created_metafields)} metafields for: {title}")
-                                    break
-                                else:
-                                    logger.error(f"Step 2d - Unexpected metafield response for {title}: {response}")
-                                    break
-                            except Exception as e:
-                                attempts += 1
-                                if attempts >= 3:
-                                    logger.error(f"Error creating metafields for product {title}: {e}")
-
-                        # Step 2e: Publish to Online Store if available
-                        try:
-                            if self.publish_product_to_online_store(product_id):
-                                results['published'] += 1
-                            logger.info(f"Step 2e - Publish attempted for: {title}")
-                        except Exception as e:
-                            logger.warning(f"Error publishing product {title}: {e}")
-
-                        logger.info(f"Complete product created successfully: {title}")
-
-                    else:
-                        errors = product_data.get('userErrors', [])
-                        results['errors'].extend(errors)
-                        logger.error(f"Failed to create product {product.get('title')}: {errors}")
-                        logger.error(f"Full response: {response}")
-                        logger.error(f"Input data that failed: {json.dumps(input_data, indent=2)}")
-
-            except Exception as e:
-                logger.error(f"Error creating product {product.get('title')}: {e}")
-                results['errors'].append(str(e))
-
-        # Update existing products (complete update approach)
-        for update_data in self.products_to_update:
-            try:
-                product = update_data['product']
-                shopify_product = update_data['shopify_product']
-                product_title = product.get('title', 'Unknown')
-                product_id = shopify_product['id']
-                
-
-                logger.info(f"Updating entire product: {product_title}")
-
-                # Step 1: Update product-level fields (title, description, vendor, type, tags)
-                product_updates = {
-                    'title': product.get('title'),
-                    'descriptionHtml': product.get('descriptionHtml'),
-                    'productType': product.get('productType'),
-                    # Shopify display vendor
-                    'vendor': 'WeMadan',
-                    'tags': self._prepare_tags_for_shopify(product.get('processing_metadata', {}).get('tags', '')),
-                    'status': (product.get('status') or 'ACTIVE').strip().upper()
-                }
-                
-                mutation, input_data = self.update_product_mutation(product_id, product_updates)
-                response = self.shopify_client._make_request(mutation, {"input": input_data})
-
-                # Log cost information if available
-                if 'extensions' in response and 'cost' in response['extensions']:
-                    cost_info = response['extensions']['cost']
-                    throttle_info = cost_info.get('throttleStatus', {})
-                    logger.info(f"Product update cost: {cost_info.get('requestedQueryCost', 'N/A')}")
-                    logger.info(f"Throttle status: {throttle_info.get('currentlyAvailable', 'N/A')}/{throttle_info.get('maximumAvailable', 'N/A')}")
-
-                if 'productUpdate' in response.get('data', {}):
-                    product_data = response['data']['productUpdate']
-                    if product_data.get('product'):
-                        logger.info(f"  ✓ Updated product fields for: {product_title}")
-                    else:
-                        errors = product_data.get('userErrors', [])
-                        results['errors'].extend(errors)
-                        logger.error(f"Failed to update product {product_title}: {errors}")
-                        continue  # Skip variant updates if product update failed
-                else:
-                    logger.error(f"Unexpected product update response for {product_title}: {response}")
-                    continue
-
-                # Step 2: Update variant fields (price, SKU, weight)
-                variant_data = product.get('variants', [{}])[0] if product.get('variants') else {}
-                if variant_data:
-                    try:
-                        # Get variant and location info
-                        location_id = self.get_location_id()
-                        variant_id, inventory_item_id = self.get_default_variant(product_id)
-                        
-                        # Update price, SKU, and weight
-                        price = str(variant_data.get('price', '0'))
-                        sku = str(variant_data.get('sku', ''))
-                        weight = variant_data.get('weight')
-                        
-                        mutation, variables = self.variant_bulk_update_mutation(product_id, variant_id, sku, price, weight)
-                        response = self.shopify_client._make_request(mutation, variables)
-                        
-                        var_errors = response.get('data', {}).get('productVariantsBulkUpdate', {}).get('userErrors', [])
-                        if var_errors:
-                            logger.warning(f"Variant update errors for {product_title}: {var_errors}")
-                            results['errors'].extend(var_errors)
-                        else:
-                            logger.info(f"  ✓ Updated variant (price: {price}, SKU: {sku}, weight: {weight}g) for: {product_title}")
-                        
-                        # Step 3: Update inventory quantity
-                        inventory_data = variant_data.get('inventoryQuantities', [{}])
-                        desired_inventory = int(inventory_data[0].get('availableQuantity', 0)) if inventory_data else 0
-                        current_inventory = self.get_current_available(inventory_item_id, location_id)
-                        
-                        mutation, variables = self.inventory_adjust_quantities(
-                            inventory_item_id, location_id, desired_inventory, current=current_inventory
-                        )
-                        
-                        if mutation and variables:
-                            response = self.shopify_client._make_request(mutation, variables)
-                            inv_errors = response.get('data', {}).get('inventoryAdjustQuantities', {}).get('userErrors', [])
-                            if inv_errors:
-                                logger.warning(f"Inventory update errors for {product_title}: {inv_errors}")
-                                results['errors'].extend(inv_errors)
-                            else:
-                                delta = desired_inventory - current_inventory
-                                logger.info(f"  ✓ Updated inventory for {product_title}: {current_inventory} → {desired_inventory} (delta: {delta:+d})")
-                        else:
-                            logger.info(f"  ✓ No inventory adjustment needed for {product_title}")
-                                
-                    except Exception as e:
-                        logger.error(f"Error updating variants for {product_title}: {e}")
-                        results['errors'].append(f"Variant update error for {product_title}: {str(e)}")
-
-                # Count as successfully updated
-                results['updated'] += 1
-                logger.info(f"🎉 Successfully updated entire product: {product_title}")
-
-            except Exception as e:
-                logger.error(f"Error updating product {product.get('title')}: {e}")
-                results['errors'].append(str(e))
-
-        # Step 3: Assign products to collections (only for current run subset)
-        logger.info(f"Step 3: Collection assignment check - Found {len(self.collection_assignments)} products with collection assignments")
-        if self.collection_assignments:
-            logger.info(f"Step 3: Assigning products to collections... ({len(self.collection_assignments)} products with assignments)")
-            for sku, collection_handles in self.collection_assignments.items():
-                logger.info(f"Processing collection assignment for product SKU '{sku}': {collection_handles}")
-                
-                # Debug: Check if this is a created or updated product
-                if sku in self.created_product_ids:
-                    logger.debug(f"Product '{sku}' was created in this run")
-                elif sku in self.existing_products:
-                    logger.debug(f"Product '{sku}' was updated in this run")
-                else:
-                    logger.warning(f"Product '{sku}' not found in created or existing products")
-                try:
-                    # Find the created/updated product ID
-                    product_id = None
-                    
-                    # Check if this is a newly created product
-                    if sku in self.created_product_ids:
-                        product_id = self.created_product_ids[sku]
-                        logger.debug(f"Found newly created product for collection assignment: {product_id}")
-                    
-                    # Check if this is an existing product (for updates)
-                    elif sku in self.existing_products:
-                        product_id = self.existing_products[sku]['id']
-                        logger.debug(f"Found existing product for collection assignment: {product_id}")
-                    
-                    # No fallback needed since we're using SKU directly
-                    if not product_id:
-                        logger.warning(f"No product ID found for SKU '{sku}' - skipping collection assignment")
-                        continue
-                    
-                    if product_id:
-                        # Get valid collection IDs
-                        collection_ids = self._get_collection_ids_from_handles(collection_handles)
-                        
-                        if collection_ids:
-                            # For newly created products, skip the current collections check
-                            # For existing products, check current collections to avoid duplicates
-                            is_newly_created = sku in self.created_product_ids
-                            
-                            if is_newly_created:
-                                logger.debug(f"Product '{sku}' is newly created - skipping current collections check")
-                                current_manual_ids = set()
-                            else:
-                                # Get current collections for this product to avoid duplicates
-                                current_collections = self.get_product_collections(product_id)
-                                current_manual_ids = {c['id'] for c in current_collections if not c.get('ruleSet')}
-                                logger.debug(f"Product '{sku}' current manual collections: {[c.get('title', 'Unknown') for c in current_collections if not c.get('ruleSet')]}")
-                            
-                            # Assign product to each collection (only if not already there)
-                            for collection_id in collection_ids:
-                                try:
-                                    # Skip smart (automated) collections; they assign via rules
-                                    c_obj = self.collections_by_id.get(collection_id) or {}
-                                    if c_obj.get('ruleSet'):
-                                        logger.info(f"Skipping manual assignment to smart collection '{c_obj.get('title','Unknown')}'")
-                                        continue
-                                    
-                                    # Skip if already in this collection (only for existing products)
-                                    if collection_id in current_manual_ids:
-                                        logger.info(f"Product already in collection '{c_obj.get('title','Unknown')}' - skipping")
-                                        continue
-                                    
-                                    mutation, variables = self.assign_product_to_collections_mutation(product_id, [])
-                                    variables['id'] = collection_id  # Set the collection ID
-                                    variables['productIds'] = [product_id]  # Set the product ID
-                                    
-                                    response = self.shopify_client._make_request(mutation, variables)
-                                    
-                                    if 'data' in response and 'collectionAddProducts' in response['data']:
-                                        collection_data = response['data']['collectionAddProducts']
-                                        collection_errors = collection_data.get('userErrors', [])
-                                        
-                                        if not collection_errors:
-                                            results['collection_assignments'] += 1
-                                            logger.debug(f"Successfully assigned product to collection: {collection_data.get('collection', {}).get('title', 'Unknown')}")
-                                        else:
-                                            logger.warning(f"Collection assignment errors: {collection_errors}")
-                                    else:
-                                        logger.warning(f"Unexpected collection assignment response: {response}")
-                                        
-                                except Exception as e:
-                                    logger.error(f"Error assigning product to collection {collection_id}: {e}")
-                                    results['errors'].append(f"Collection assignment error: {str(e)}")
-                        else:
-                            # Fallback: force assignment to 'Diversos'
-                            fallback_ids = self._get_collection_ids_from_handles(['diversos'])
-                            if fallback_ids:
-                                try:
-                                    collection_id = fallback_ids[0]
-                                    c_obj = self.collections_by_id.get(collection_id) or {}
-                                    if c_obj.get('ruleSet'):
-                                        logger.info("Skipping fallback assignment to smart collection 'diversos'")
-                                        continue
-                                    
-                                    # For newly created products, skip the current collections check
-                                    is_newly_created = sku in self.created_product_ids
-                                    
-                                    if not is_newly_created:
-                                        # Check if already in fallback collection (only for existing products)
-                                        current_collections = self.get_product_collections(product_id)
-                                        current_manual_ids = {c['id'] for c in current_collections if not c.get('ruleSet')}
-                                        if collection_id in current_manual_ids:
-                                            logger.info(f"Product already in fallback collection '{c_obj.get('title','Unknown')}' - skipping")
-                                            continue
-                                    
-                                    mutation, variables = self.assign_product_to_collections_mutation(product_id, [])
-                                    variables['id'] = collection_id
-                                    variables['productIds'] = [product_id]
-                                    response = self.shopify_client._make_request(mutation, variables)
-                                    if 'data' in response and 'collectionAddProducts' in response['data']:
-                                        collection_data = response['data']['collectionAddProducts']
-                                        collection_errors = collection_data.get('userErrors', [])
-                                        if not collection_errors:
-                                            results['collection_assignments'] += 1
-                                            logger.info(f"Successfully assigned product to fallback collection: {collection_data.get('collection', {}).get('title', 'Unknown')}")
-                                        else:
-                                            logger.warning(f"Fallback collection assignment errors: {collection_errors}")
-                                    else:
-                                        logger.warning(f"Unexpected fallback collection assignment response: {response}")
-                                except Exception as e:
-                                    logger.error(f"Error assigning product to fallback collection: {e}")
-                                    results['errors'].append(f"Fallback collection assignment error: {str(e)}")
-                            else:
-                                logger.warning(f"No valid collections found for handles: {collection_handles}")
-                    else:
-                        logger.warning(f"Could not find product ID for SKU: {sku}")
-                        
-                except Exception as e:
-                    logger.error(f"Error processing collection assignments for {sku}: {e}")
-                    results['errors'].append(f"Collection processing error: {str(e)}")
-        else:
-            logger.warning("Step 3: No collection assignments found - products may not be getting assigned to collections")
-
-        return results
-
-    
     
     def load_products(self, csv_path: str, limit: int = None) -> Dict[str, Any]:
         """

@@ -1,56 +1,28 @@
 """
 Markup Calculator
 
-This module handles markup calculations based on product types and names.
-It provides fuzzy matching capabilities to determine the appropriate markup
-for products based on their type, name, and description.
+This module handles simplified markup calculations with a fixed 1.7 multiplier for all products.
+It also provides product type classification and customization value calculations based on product collections.
 """
 
+import logging
 import re
 import unicodedata
-from typing import Dict, Optional, Tuple, Any
+from typing import Dict, Tuple, Any, Optional
 from difflib import SequenceMatcher
-import logging
 
 logger = logging.getLogger(__name__)
 
 
 class MarkupCalculator:
-    """Calculates markup based on product type mappings."""
+    """Calculates markup with a fixed 1.7 multiplier for all products."""
     
     def __init__(self):
-        """Initialize the markup calculator with collection-based markup mappings."""
-        # Precise collection-to-markup mapping (only these collections have explicit markups)
-        # Keys use normalized handles similar to Shopify: lowercase, hyphenated, no accents
-        self.collection_markup_map = {
-            'bloco-de-notas': 1.9,
-            'bolsa': 2.7,
-            'bolsa-termica': 2.2,
-            'cabo-usb': 1.6,
-            'caderneta': 1.9,
-            'caixinha': 2.3,
-            'caneta': 1.6,
-            'caneca': 1.9,
-            'chaveiro': 1.6,
-            'copo': 1.9,
-            'fone': 2.2,
-            'garrafa': 2.2,
-            'kit-churrasco': 2.7,
-            'mochila': 2.7,
-            'mousepad': 1.6,
-            'porta-cracha': 1.6,
-            'power-bank': 2.2,
-            'sacochila': 1.6,
-            'sacola': 1.9,
-            'squeeze': 1.9,
-            'suporte-celular': 1.6,
-            'necessaire': 2.5,
-            'kit': 2.0,
-            # Extra alias to be tolerant if used elsewhere
-            'caixinha-de-som': 2.3,
-        }
+        """Initialize the markup calculator with fixed markup."""
+        # Fixed markup multiplier for all products
+        self.fixed_markup = 1.7
         
-        # Legacy product type to collection mapping for backward compatibility
+        # Product type to collection mapping for classification (kept for product type detection)
         self.type_to_collection_map = {
             'Bloco de notas': 'bloco-de-notas',
             'Bolsa': 'bolsa',
@@ -76,9 +48,6 @@ class MarkupCalculator:
             'Necessaire': 'necessaire',
             'KIT': 'kit',
         }
-        
-        # Default markup for unknown collections
-        self.default_markup = 2.0
         
         # Keywords for fuzzy matching (type -> list of keywords)
         self.type_keywords = {
@@ -110,7 +79,8 @@ class MarkupCalculator:
     
     def calculate_markup(self, product_type: str, name: str, description: str = "") -> Tuple[float, str]:
         """
-        Calculate markup for a product based on its type, name, and description.
+        Calculate markup for a product using the fixed 1.7 multiplier.
+        Also determines the product type for classification purposes.
         
         Args:
             product_type: The product type from the system
@@ -120,46 +90,14 @@ class MarkupCalculator:
         Returns:
             Tuple of (markup_value, matched_type)
         """
-        # Clean inputs
-        product_type = self._clean_text(product_type) if product_type else ""
-        name = self._clean_text(name) if name else ""
-        description = self._clean_text(description) if description else ""
+        # Always use fixed markup of 1.7
+        markup_value = self.fixed_markup
         
-        # First, try mapping product type to collection and get markup
-        if product_type in self.type_to_collection_map:
-            collection = self.type_to_collection_map[product_type]
-            markup = self.collection_markup_map.get(collection, self.default_markup)
-            logger.debug(f"Product type -> collection mapping: {product_type} -> {collection} -> {markup}")
-            return markup, product_type
+        # But still determine the product type for classification
+        matched_type = self._determine_product_type(product_type, name, description)
         
-        # Try fuzzy matching with product type
-        matched_type = self._fuzzy_match_type(product_type)
-        if matched_type and matched_type in self.type_to_collection_map:
-            collection = self.type_to_collection_map[matched_type]
-            markup = self.collection_markup_map.get(collection, self.default_markup)
-            logger.debug(f"Fuzzy type match found: {product_type} -> {matched_type} -> {collection} -> {markup}")
-            return markup, matched_type
-        
-        # Try fuzzy matching with product name
-        matched_type = self._fuzzy_match_name(name)
-        if matched_type and matched_type in self.type_to_collection_map:
-            collection = self.type_to_collection_map[matched_type]
-            markup = self.collection_markup_map.get(collection, self.default_markup)
-            logger.debug(f"Fuzzy name match found: {name} -> {matched_type} -> {collection} -> {markup}")
-            return markup, matched_type
-        
-        # Try fuzzy matching with description
-        if description:
-            matched_type = self._fuzzy_match_name(description)
-            if matched_type and matched_type in self.type_to_collection_map:
-                collection = self.type_to_collection_map[matched_type]
-                markup = self.collection_markup_map.get(collection, self.default_markup)
-                logger.debug(f"Fuzzy description match found: {description} -> {matched_type} -> {collection} -> {markup}")
-                return markup, matched_type
-        
-        # Default markup if no match found
-        logger.debug(f"No match found for type='{product_type}', name='{name}' -> using default markup {self.default_markup}")
-        return self.default_markup, "Default"
+        logger.debug(f"Using fixed markup {markup_value} for product type='{product_type}', name='{name}' -> matched_type='{matched_type}'")
+        return markup_value, matched_type
     
     def get_customization_value(self, collection_handles: list) -> float:
         """
@@ -258,12 +196,12 @@ class MarkupCalculator:
     
     def get_markup_info(self, product_type: str, name: str = "", description: str = "", quantity: int = 1) -> Dict[str, Any]:
         """
-        Get complete markup information.
+        Get complete markup information using the fixed 1.7 multiplier.
         
         Args:
-            product_type: Product type/category
-            name: Product name (for fuzzy matching)
-            description: Product description (for fuzzy matching)
+            product_type: Product type/category (kept for compatibility)
+            name: Product name (kept for compatibility)
+            description: Product description (kept for compatibility)
             quantity: Not used (kept for compatibility)
             
         Returns:
@@ -282,6 +220,51 @@ class MarkupCalculator:
             'volume_discount_percentage': 0.0,
             'has_volume_discount': False
         }
+    
+    def _determine_product_type(self, product_type: str, name: str, description: str = "") -> str:
+        """
+        Determine product type using the same logic as before, but without markup calculation.
+        
+        Args:
+            product_type: The product type from the system
+            name: Product name
+            description: Product description (optional)
+            
+        Returns:
+            Matched product type or "Default"
+        """
+        # Clean inputs
+        product_type = self._clean_text(product_type) if product_type else ""
+        name = self._clean_text(name) if name else ""
+        description = self._clean_text(description) if description else ""
+        
+        # First, try mapping product type to collection
+        if product_type in self.type_to_collection_map:
+            logger.debug(f"Product type -> collection mapping: {product_type} -> {self.type_to_collection_map[product_type]}")
+            return product_type
+        
+        # Try fuzzy matching with product type
+        matched_type = self._fuzzy_match_type(product_type)
+        if matched_type and matched_type in self.type_to_collection_map:
+            logger.debug(f"Fuzzy type match found: {product_type} -> {matched_type}")
+            return matched_type
+        
+        # Try fuzzy matching with product name
+        matched_type = self._fuzzy_match_name(name)
+        if matched_type and matched_type in self.type_to_collection_map:
+            logger.debug(f"Fuzzy name match found: {name} -> {matched_type}")
+            return matched_type
+        
+        # Try fuzzy matching with description
+        if description:
+            matched_type = self._fuzzy_match_name(description)
+            if matched_type and matched_type in self.type_to_collection_map:
+                logger.debug(f"Fuzzy description match found: {description} -> {matched_type}")
+                return matched_type
+        
+        # Default if no match found
+        logger.debug(f"No match found for type='{product_type}', name='{name}' -> using Default")
+        return "Default"
     
     def _clean_text(self, text: str) -> str:
         """
@@ -304,21 +287,6 @@ class MarkupCalculator:
         text = re.sub(r'\s+', ' ', text)
         
         return text.strip()
-
-    def _normalize_handle(self, text: str) -> str:
-        """
-        Normalize a handle: lowercase, remove accents, convert non-alphanumerics to hyphens.
-        """
-        if not text:
-            return ""
-        text = text.strip().lower()
-        text = ''.join(
-            c for c in unicodedata.normalize('NFD', text)
-            if unicodedata.category(c) != 'Mn'
-        )
-        text = re.sub(r'[^a-z0-9]+', '-', text)
-        text = re.sub(r'-+', '-', text).strip('-')
-        return text
     
     def _fuzzy_match_type(self, product_type: str) -> Optional[str]:
         """
@@ -391,3 +359,4 @@ class MarkupCalculator:
                         return type_name
         
         return None
+    
