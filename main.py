@@ -31,8 +31,11 @@ def setup_logging():
     import os
     from datetime import datetime
     
+    # Get log directory from environment or use default
+    log_dir = os.getenv('LOG_DIR', 'logs')
+    
     # Ensure logs directory exists
-    Path("logs").mkdir(exist_ok=True)
+    Path(log_dir).mkdir(parents=True, exist_ok=True)
     
     # Create timestamped log files
     timestamp = datetime.now().strftime("%Y-%m-%d_%H-%M-%S")
@@ -65,20 +68,20 @@ def setup_logging():
     root_logger.addHandler(console_handler)
     
     # File handler for ALL detailed logs
-    file_handler = logging.FileHandler(f'logs/etl-{timestamp}.log', mode='a', encoding='utf-8')
+    file_handler = logging.FileHandler(f'{log_dir}/etl-{timestamp}.log', mode='a', encoding='utf-8')
     file_handler.setLevel(logging.DEBUG)
     file_handler.setFormatter(detailed_formatter)
     root_logger.addHandler(file_handler)
     
     # Separate error log file
-    error_handler = logging.FileHandler('logs/etl-errors.log', mode='a', encoding='utf-8')
+    error_handler = logging.FileHandler(f'{log_dir}/etl-errors.log', mode='a', encoding='utf-8')
     error_handler.setLevel(logging.ERROR)
     error_handler.setFormatter(detailed_formatter)
     root_logger.addHandler(error_handler)
     
     # Performance log file
     perf_logger = logging.getLogger('performance')
-    perf_handler = logging.FileHandler('logs/etl-performance.log', mode='a', encoding='utf-8')
+    perf_handler = logging.FileHandler(f'{log_dir}/etl-performance.log', mode='a', encoding='utf-8')
     perf_handler.setFormatter(logging.Formatter('%(asctime)s - %(message)s'))
     perf_logger.addHandler(perf_handler)
     

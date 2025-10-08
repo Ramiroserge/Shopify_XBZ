@@ -146,10 +146,10 @@ class HealthHandler(BaseHTTPRequestHandler):
         
         # Check directories
         for dir_name, dir_path in [
-            ('logs', '/app/logs'),
-            ('data_output', '/app/data/output'),
+            ('logs', os.getenv('LOG_DIR', '/app/logs')),
+            ('data_output', os.getenv('OUTPUT_DIR', '/app/data/output')),
             ('data_input', '/app/data/input'),
-            ('persistent', '/app/persistent')
+            ('data_volume', '/data')
         ]:
             path = Path(dir_path)
             status['directories'][dir_name] = {

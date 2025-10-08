@@ -10,39 +10,36 @@ primary_region = "gru"
   ENV = "production"
   PYTHONUNBUFFERED = "1"
   LOG_LEVEL = "INFO"
+  # Use persistent volume for logs and data
+  LOG_DIR = "/data/logs"
+  OUTPUT_DIR = "/data/output"
+  CONFIG_DIR = "/data/config"
 
 [experimental]
   auto_rollback = true
 
 [deploy]
-  release_command = "python main.py --shopify --limit 300"
-  strategy = "rolling"
+  strategy = "immediate"
 
 [processes]
-  web = "python main.py --shopify --limit 300"
+  app = "python main.py --shopify"
 
-# Health check configuration for HTTP service
-[http_service]
-  internal_port = 8000
-  force_https = true
-  auto_stop_machines = false
-  auto_start_machines = true
-  min_machines_running = 1
-  processes = ["web"]
-  
-  [[http_service.checks]]
-    grace_period = "60s"
-    interval = "30s"
-    method = "GET"
-    path = "/health"
-    timeout = "10s"
-    processes = ["web"]
+# Schedule daily full load at 1 AM Brazil time (4 AM UTC)
+[[schedules]]
+  processes = ["app"]
+  cron = "0 4 * * *"
 
-
-# Machine configuration for auto-restart
+# Machine configuration for ETL processing
 [vm]
-  auto_destroy = false
+  # Use larger machine for ETL processing
+  cpu_kind = "shared"
+  cpus = 2
+  memory_mb = 2048
 
+# Mount single persistent volume for logs, output data, and config files
 [[mounts]]
   source = "persistent_volume"
-  destination = "/app/persistent"
+  destination = "/data"
+
+# Health check is handled internally by the Python app
+# No http_service needed for scheduled jobs

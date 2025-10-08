@@ -28,13 +28,7 @@ RUN pip install --no-cache-dir -r requirements.txt
 COPY . .
 
 # Create necessary directories
-RUN mkdir -p data/input data/output data/archive
-
-# Create persistent volume directories and symlinks
-# This allows config and logs to persist across deployments
-RUN mkdir -p /app/persistent/config /app/persistent/logs \
-    && ln -sf /app/persistent/config /app/config \
-    && ln -sf /app/persistent/logs /app/logs
+RUN mkdir -p data/input data/output data/archive logs
 
 # Set permissions
 RUN chmod +x scripts/*.sh 2>/dev/null || true
@@ -72,4 +66,4 @@ HEALTHCHECK --interval=30s --timeout=10s --start-period=60s --retries=3 \
 # Expose port (if needed for web interface)
 EXPOSE 8000
 
-CMD ["python", "main.py", "--shopify", "--limit", "100"]
+CMD ["python", "main.py", "--shopify"]
