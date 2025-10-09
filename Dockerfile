@@ -66,4 +66,11 @@ HEALTHCHECK --interval=30s --timeout=10s --start-period=60s --retries=3 \
 # Expose port (if needed for web interface)
 EXPOSE 8000
 
+# Run full ETL load (Shopify Flow handles publish/unpublish based on inventory)
 CMD ["python", "main.py", "--shopify"]
+
+# Uncomment below to run unpublish script in DRY RUN mode
+# CMD ["python", "src/utils/unpublish.py", "--dry-run"]
+
+# Uncomment below to run actual unpublish
+# CMD ["python", "src/utils/unpublish.py"]

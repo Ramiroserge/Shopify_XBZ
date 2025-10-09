@@ -1,0 +1,41 @@
+name: Scheduled Shopify ETL
+
+on:
+  schedule:
+    # Daily full load at 1:00 AM Brazil time (4:00 AM UTC)
+    - cron: '0 4 * * *'
+  
+  # Allow manual trigger from GitHub Actions UI
+  workflow_dispatch:
+
+jobs:
+  run-full-load:
+    runs-on: ubuntu-latest
+    
+    steps:
+      - name: Install Fly.io CLI
+        uses: superfly/flyctl-actions/setup-flyctl@master
+      
+      - name: Trigger Full Load on Fly.io
+        run: |
+          echo "Starting Shopify ETL full load..."
+          flyctl machine run \
+            --app xbz-shopify-etl \
+            --region gru \
+            --vm-size shared-cpu-2x \
+            --vm-memory 2048 \
+            --env PYTHONUNBUFFERED=1 \
+            --env LOG_LEVEL=INFO \
+            --env ENV=production \
+            --env LOG_DIR=/data/logs \
+            --env OUTPUT_DIR=/data/output \
+            --env CONFIG_DIR=/data/config \
+            --volume persistent_volume:/data \
+            registry.fly.io/xbz-shopify-etl:latest \
+            python main.py --shopify
+        env:
+          FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
+      
+      - name: Job Complete
+        run: echo "Shopify ETL full load completed successfully"
+

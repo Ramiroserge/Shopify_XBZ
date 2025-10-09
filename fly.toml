@@ -21,13 +21,8 @@ primary_region = "gru"
 [deploy]
   strategy = "immediate"
 
-[processes]
-  app = "python main.py --shopify"
-
-# Schedule daily full load at 1 AM Brazil time (4 AM UTC)
-[[schedules]]
-  processes = ["app"]
-  cron = "0 4 * * *"
+# No processes defined - GitHub Actions will trigger machines directly
+# This avoids conflicts with native Fly.io scheduling
 
 # Machine configuration for ETL processing
 [vm]

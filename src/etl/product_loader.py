@@ -426,7 +426,8 @@ class ShopifyProductLoader:
             # Shopify display vendor
             "vendor": "WeMadan",
             "tags": self._prepare_tags_for_shopify(product.get('processing_metadata', {}).get('tags', '')),
-            "status": product.get('status', 'ACTIVE'),
+            # Create as ACTIVE and publish - Shopify Flow will unpublish if inventory = 0
+            "status": "ACTIVE",
             "seo": {
                 "title": product.get('title'),
                 "description": f"{product.get('title')} - {product.get('productType', 'Product')}"
@@ -1289,6 +1290,7 @@ class ShopifyProductLoader:
                             result['errors'].append(f"Image attachment error: {str(e)}")
 
                     # Step 4: Publish to Online Store
+                    # Products are published initially, then Shopify Flow will unpublish if inventory = 0
                     try:
                         if self.publish_product_to_online_store(product_id):
                             result['published'] = 1
@@ -1379,13 +1381,14 @@ class ShopifyProductLoader:
             sku = self._extract_sku_from_transformed(product)
 
             # Step 1: Update product-level fields
+            # Note: We do NOT update 'status' here to avoid interfering with Shopify Flow automation
+            # that manages publish/unpublish based on inventory levels
             product_updates = {
                 'title': product.get('title'),
                 'descriptionHtml': product.get('descriptionHtml'),
                 'productType': product.get('productType'),
                 'vendor': 'WeMadan',
-                'tags': self._prepare_tags_for_shopify(product.get('processing_metadata', {}).get('tags', '')),
-                'status': (product.get('status') or 'ACTIVE').strip().upper()
+                'tags': self._prepare_tags_for_shopify(product.get('processing_metadata', {}).get('tags', ''))
             }
             
             mutation, input_data = self.update_product_mutation(product_id, product_updates)
