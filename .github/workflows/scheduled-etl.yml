@@ -22,7 +22,8 @@ jobs:
           flyctl machine run \
             --app xbz-shopify-etl \
             --region gru \
-            --vm-size shared-cpu-2x \
+            --vm-cpu-kind shared \
+            --vm-cpus 2 \
             --vm-memory 2048 \
             --env PYTHONUNBUFFERED=1 \
             --env LOG_LEVEL=INFO \
@@ -31,8 +32,9 @@ jobs:
             --env OUTPUT_DIR=/data/output \
             --env CONFIG_DIR=/data/config \
             --volume persistent_volume:/data \
+            --rm \
             registry.fly.io/xbz-shopify-etl:latest \
-            python main.py --shopify
+            "python" "main.py" "--shopify"
         env:
           FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
       
