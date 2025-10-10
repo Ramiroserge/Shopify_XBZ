@@ -33,8 +33,7 @@ jobs:
             --env CONFIG_DIR=/data/config \
             --volume persistent_volume:/data \
             --rm \
-            registry.fly.io/xbz-shopify-etl:latest \
-            "python" "main.py" "--shopify"
+            registry.fly.io/xbz-shopify-etl:latest
         env:
           FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
       
