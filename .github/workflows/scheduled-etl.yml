@@ -16,24 +16,25 @@ jobs:
       - name: Install Fly.io CLI
         uses: superfly/flyctl-actions/setup-flyctl@master
       
-      - name: Trigger Full Load on Fly.io
+      - name: Get existing machine ID
+        id: get_machine
         run: |
-          echo "Starting Shopify ETL full load..."
-          flyctl machine run \
-            --app xbz-shopify-etl \
-            --region gru \
-            --vm-cpu-kind shared \
-            --vm-cpus 2 \
-            --vm-memory 2048 \
-            --env PYTHONUNBUFFERED=1 \
-            --env LOG_LEVEL=INFO \
-            --env ENV=production \
-            --env LOG_DIR=/data/logs \
-            --env OUTPUT_DIR=/data/output \
-            --env CONFIG_DIR=/data/config \
-            --volume persistent_volume:/data \
-            --rm \
-            registry.fly.io/xbz-shopify-etl:latest
+          MACHINE_ID=$(flyctl machines list --app xbz-shopify-etl --json | jq -r '.[0].id')
+          echo "machine_id=$MACHINE_ID" >> $GITHUB_OUTPUT
+        env:
+          FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
+      
+      - name: Start the machine
+        run: |
+          echo "Starting Shopify ETL full load on machine ${{ steps.get_machine.outputs.machine_id }}..."
+          flyctl machine start ${{ steps.get_machine.outputs.machine_id }} --app xbz-shopify-etl
+        env:
+          FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
+      
+      - name: Wait for completion
+        run: |
+          echo "Waiting for ETL process to complete..."
+          flyctl machine wait ${{ steps.get_machine.outputs.machine_id }} --app xbz-shopify-etl --timeout 360
         env:
           FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
       
