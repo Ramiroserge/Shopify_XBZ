@@ -19,22 +19,19 @@ jobs:
       - name: Get existing machine ID
         id: get_machine
         run: |
-          MACHINE_ID=$(flyctl machines list --app xbz-shopify-etl --json | jq -r '.[0].id')
+          MACHINE_ID=$(flyctl machines list -a xbz-shopify-etl --json | jq -r '.[0].id')
           echo "machine_id=$MACHINE_ID" >> $GITHUB_OUTPUT
+          echo "Found machine ID: $MACHINE_ID"
         env:
           FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
       
-      - name: Start the machine
+      - name: Start the machine and run ETL
         run: |
           echo "Starting Shopify ETL full load on machine ${{ steps.get_machine.outputs.machine_id }}..."
-          flyctl machine start ${{ steps.get_machine.outputs.machine_id }} --app xbz-shopify-etl
-        env:
-          FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
-      
-      - name: Wait for completion
-        run: |
-          echo "Waiting for ETL process to complete..."
-          flyctl machine wait ${{ steps.get_machine.outputs.machine_id }} --app xbz-shopify-etl --timeout 360
+          flyctl machine start ${{ steps.get_machine.outputs.machine_id }} -a xbz-shopify-etl
+          echo "Machine started successfully!"
+          echo "The ETL process will run and the machine will auto-stop when complete."
+          echo "Check logs with: flyctl logs -a xbz-shopify-etl"
         env:
           FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
       
