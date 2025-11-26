@@ -51,7 +51,7 @@ class ProductTransformer:
                 'lembrete', 'anotação', 'anotacao', 
             ],
             'bolsa': [
-                'bolsa', 'bag', 'handbag', 'tote', 'shoulder', 'mensageiro', 'messenger', 'crossbody'
+                'bolsa', 'bag', 'handbag', 'tote', 'shoulder', 'mensageiro', 'messenger', 'crossbody', 'maleta', 'maleta'
             ],
             'bolsa-termica': [
                 'bolsa termica', 'bolsa térmica', 'cooler bag', 'thermal bag', 'lancheira', 'bag térmica', 'bag termica', 'isolante', 'cooler'
@@ -63,7 +63,7 @@ class ProductTransformer:
                 'caderneta', 'pocket notebook', 'moleskine', 'pequeno caderno', 'anotações', 'anotacoes', 'caderno', 'caderno de anotações'
             ],
             'caneta': [
-                'caneta', 'pen', 'esferográfica', 'esferografica', 'ballpoint', 'gel pen', 'roller', 'tinteiro'
+                'caneta', 'pen', 'esferográfica', 'esferografica', 'gel pen', 'tinteiro', 'lápis'
             ],
             'caneca': [
                 'caneca', 'xícara', 'xicara', 'mug'

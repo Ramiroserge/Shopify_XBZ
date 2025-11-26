@@ -1,4 +1,5 @@
 """
+jogar fora e usar tenacity puro
 Resilience utilities for robust API operations and error handling.
 
 This module provides decorators and utilities for making API calls more resilient

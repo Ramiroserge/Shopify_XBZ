@@ -102,7 +102,7 @@ def setup_logging():
     return logging.getLogger(__name__)
 
 import os
-logger = setup_logging()
+logger = setup_logging() # importar setup loging de outro arquivo
 
 
 @resilient_operation(
